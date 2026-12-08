@@ -1,5 +1,5 @@
 import { ethers } from 'ethers'
-import { deriveStorageKey, type RelayerClient, type V2Network } from './v2relayer.js'
+import { deriveStorageKey, type RelayerClient, type StatementSigner, type V2Network } from './v2relayer.js'
 import { readAccountCard } from './v2backend.js'
 import { derivePasswordKey, gcmUnwrap, gcmWrap } from './recovery.js'
 import { bytesToHex, hexToBytes } from './keystore.js'
@@ -7,12 +7,12 @@ import { bytesToHex, hexToBytes } from './keystore.js'
 /**
  * A wallet's drive on V2, found from the wallet's address alone.
  *
- * The drive's storage account is derived from the drive master key
- * (deriveStorageKey), so it can't be computed from the wallet. What links
- * them is public: the wallet funds the account in the PaymentVault, whose
- * deposit event names both (only the wallet can make itself the payer),
- * and the account's newest root carries this card, signed by the wallet,
- * saying the account is its drive. The card also holds what the V1 backup
+ * The drive's storage key is derived from the drive master key
+ * (deriveStorageKey), so it can't be computed from the wallet. It is a key
+ * of the user's account at the 0G account service (accountservice.ts), and
+ * each of the drive's roots carries this card, signed by the wallet,
+ * saying the key's files are its drive. `account` below is that key's
+ * address (named so since D19). The card also holds what the V1 backup
  * manifest held: the master key wrapped under the recovery signature
  * and/or a password, and the sharing public key. See D19.
  */
@@ -108,67 +108,40 @@ export async function verifyCard(net: V2Network, card: unknown, wallet: string, 
   return (await contract.isValidSignature(ethers.hashMessage(message), c.binding).catch(() => '0x')) === ERC1271_MAGIC
 }
 
-/** The vault's deposit event (topics: user, payer; data: amount), as seen on Galileo. */
-const DEPOSIT_TOPIC = '0x850c6acf6de637840ba0b63d346a5ded6fe578532c565edb26a8d2c5db4f2680'
-/** blocks per getLogs (the public RPC's limit) */
-const LOG_WINDOW = 150_000
-
-/** Where a device keeps what it has scanned of a wallet's deposits. */
-export interface DepositCache {
-  load(): { accounts: { account: string; block: number }[]; toBlock: number } | null
-  save(value: { accounts: { account: string; block: number }[]; toBlock: number }): void
-}
-
-/** Accounts `wallet` has funded, last funded first. */
-export async function fundedAccounts(net: V2Network, wallet: string, cache?: DepositCache): Promise<string[]> {
-  const provider = new ethers.JsonRpcProvider(net.rpc, net.chainId, { staticNetwork: true })
-  const head = await provider.getBlockNumber()
-  const cached = cache?.load() ?? null
-  const seen = new Map<string, number>((cached?.accounts ?? []).map((a) => [a.account, a.block]))
-  const payer = ethers.zeroPadValue(wallet.toLowerCase(), 32)
-  for (let from = cached ? cached.toBlock + 1 : net.vaultFromBlock; from <= head; from += LOG_WINDOW) {
-    const logs = await provider.getLogs({
-      address: net.paymentVault,
-      topics: [DEPOSIT_TOPIC, null, payer],
-      fromBlock: from,
-      toBlock: Math.min(head, from + LOG_WINDOW - 1),
-    })
-    for (const l of logs) seen.set(ethers.getAddress(ethers.dataSlice(l.topics[1], 12)).toLowerCase(), l.blockNumber)
-  }
-  const accounts = [...seen].map(([account, block]) => ({ account, block })).sort((a, b) => b.block - a.block)
-  cache?.save({ accounts, toBlock: head })
-  return accounts.map((a) => a.account)
-}
-
-/** The wallet's drive: the last-funded account whose card the wallet signed, or null (no drive yet). */
-export async function findDrive(
+/**
+ * The drive `wallet` has in the signer's account (its card, checked), or
+ * `other`: the account holds another wallet's drive and none of this
+ * one's; or null: no drive. On a new device the signer is a session key
+ * from an email sign-in (accountservice.ts); with the drive key here, the
+ * drive's own storage key.
+ */
+export async function findDriveIn(
   net: V2Network,
   relayer: RelayerClient,
-  wallet: string,
-  cache?: DepositCache
-): Promise<{ account: string; card: AccountCard } | null> {
-  for (const account of await fundedAccounts(net, wallet, cache)) {
-    const card = await readAccountCard(relayer, account)
-    if (await verifyCard(net, card, wallet, account)) return { account, card: card as AccountCard }
+  signer: StatementSigner,
+  wallet: string
+): Promise<{ account: string; card: AccountCard } | { other: AccountCard } | null> {
+  // the newest card the wallet signed (one it didn't is skipped: anything in the account can store a root)
+  const mine = async (c: unknown) => {
+    const card = c as AccountCard | null
+    return card?.wallet === wallet.toLowerCase() && typeof card.account === 'string' && verifyCard(net, card, wallet, card.account)
   }
-  return null
+  const card = (await readAccountCard(relayer, signer, mine)) as AccountCard | null
+  if (!card || typeof card.account !== 'string') return null
+  if (card.wallet === wallet.toLowerCase()) return (await mine(card)) ? { account: card.account, card } : null
+  return { other: card }
 }
 
-/**
- * The wallet's drive from a drive key this device holds, without the
- * deposit scan: the key's account, the card stored with its newest root,
- * and the wallet's binding signature on it. For when `findDrive` finds
- * nothing (the deposit scan failed to see the account) but the key is here.
- */
+/** The wallet's drive from a drive key this device holds: the key's own root and card, or null. */
 export async function findDriveByKey(
   net: V2Network,
   relayer: RelayerClient,
   wallet: string,
   masterKey: Uint8Array
 ): Promise<{ account: string; card: AccountCard } | null> {
-  const account = deriveStorageKey(masterKey).address.toLowerCase()
-  const card = await readAccountCard(relayer, account)
-  return (await verifyCard(net, card, wallet, account)) ? { account, card: card as AccountCard } : null
+  const key = deriveStorageKey(masterKey)
+  const found = await findDriveIn(net, relayer, key, wallet)
+  return found && 'card' in found && found.account === key.address.toLowerCase() ? found : null
 }
 
 /** The master key from a card, and a check that it is this card's drive. */

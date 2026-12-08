@@ -1,34 +1,17 @@
 // Real deletion on 0G Storage V2: DriveStore with the V2 backend against the
-// testnet relayer, a fresh storage account funded from the .env wallet.
+// testnet relayer, a fresh storage key in the test account (scripts/v2-account.mjs).
 // Delete forever and Empty trash delete the files' bytes; trash past its
 // days is deleted forever (records trashed before dates get today's);
 // the leftover sweep deletes a stored file nothing references, keeps every
 // recorded file and the drive's own listings (the drive loads intact), skips
 // files newer than its grace, and deletes nothing when a listing can't be
-// read. Every file of the account is deleted at the end.
-// Usage: npm run test:deletion  (reads PRIVATE_KEY from env or .env)
+// read. Every file of the run is deleted at the end. The sweep sees the
+// whole test account (any key of an account lists all its files), so it
+// may delete other runs' files: run it alone, as every funded suite is.
+// Usage: npm run test:deletion
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import {
-  DriveStore,
-  V2Backend,
-  RelayerClient,
-  V2_TESTNET,
-  storageBalance,
-  TRASH_PATH,
-  folderTag,
-} from '../core/dist/index.js'
-import { depositSeen } from './lib/deposit.mjs'
-
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const privateKey =
-  process.env.PRIVATE_KEY ?? /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))?.[1]
-if (!privateKey) {
-  console.error('Usage: npm run test:deletion (needs PRIVATE_KEY env or .env)')
-  process.exit(1)
-}
+import { DriveStore, V2Backend, RelayerClient, V2_TESTNET, TRASH_PATH, folderTag } from '../core/dist/index.js'
+import { registerTestKey, runFiles } from './lib/account.mjs'
 
 const t0 = Date.now()
 const stamp = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`
@@ -40,19 +23,15 @@ function check(name, ok, detail = '') {
   console.log(`${stamp()} ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
-const provider = new ethers.JsonRpcProvider(V2_TESTNET.rpc)
-const funder = new ethers.Wallet(privateKey, provider)
-const account = ethers.Wallet.createRandom() // the storage account (the app derives it from the recovery signature)
+const account = ethers.Wallet.createRandom() // the drive's storage key (the app derives it from the drive key)
 const relayer = new RelayerClient(V2_TESTNET)
-console.log(`Storage account: ${account.address}`)
-
-const DEPOSIT = ethers.parseEther(process.env.V2_DEPOSIT ?? '0.05')
-await depositSeen(V2_TESTNET, funder, account.address, DEPOSIT)
-console.log(`${stamp()} deposited ${ethers.formatEther(DEPOSIT)} 0G`)
+const { revoke } = await registerTestKey(account)
+console.log(`Storage key: ${account.address}`)
 
 const masterKey = crypto.getRandomValues(new Uint8Array(32))
+const card = { v: 1, account: account.address.toLowerCase() }
 const newStore = (key = masterKey) =>
-  new DriveStore(new V2Backend(new RelayerClient(V2_TESTNET), account, key))
+  new DriveStore(new V2Backend(new RelayerClient(V2_TESTNET), account, key, { card }))
 
 const fileKeys = new Map()
 const bytesOf = new Map()
@@ -86,15 +65,7 @@ async function upload(store, path, files) {
   )
   return { res, metas }
 }
-async function listAll() {
-  const out = []
-  for (let before; ; ) {
-    const page = await relayer.list(account.address, { limit: 100, before })
-    out.push(...page.files)
-    if (!page.next || page.files.length === 0) return out
-    before = page.next
-  }
-}
+const listAll = () => runFiles(relayer, account)
 const strip = (h) => h.replace(/^0x/i, '').toLowerCase()
 const hashesOf = (metas) => metas.flatMap((m) => m.rootHashes.map(strip))
 const stored = async () => new Set((await listAll()).map((f) => strip(f.dataHash)))
@@ -170,7 +141,8 @@ try {
   const before = await stored()
   const swept = await newStore().sweepLeftovers(0)
   const after = await goneSoon([leftoverHash])
-  check('the sweep deletes the leftover', swept === 1 && after.length === 0, `${swept} deleted`)
+  // (other runs' files older than the grace count too: the account is shared)
+  check('the sweep deletes the leftover', swept >= 1 && after.length === 0, `${swept} deleted`)
   const now = await stored()
   check('…and nothing else: e’s bytes and the drive’s listings stay', now.has(hashesOf([e])[0]) && now.size === before.size - 1, `${before.size} → ${now.size} files`)
   drive = await newStore().loadDrive()
@@ -183,6 +155,7 @@ try {
   let deleted = 0
   for (const f of left) await relayer.delete(account, strip(f.dataHash)).then(() => deleted++, () => undefined)
   console.log(`${stamp()} deleted ${deleted}/${left.length} test files`)
+  await revoke()
 }
 
 console.log(`\n${passed}/${passed + failed} checks passed`)

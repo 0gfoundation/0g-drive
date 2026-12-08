@@ -1,8 +1,8 @@
 // Background sync: a drive open on one device shows changes made on another
 // within about 30 s, with no Sync click, in the browser (headless Chromium +
 // dev server), two devices on one drive, with an injected wallet backed by a
-// FRESH key funded from .env's test wallet (the V2 drive's setup deposit and
-// gas, folders and one small upload; files deleted and wallet refunded at the
+// FRESH key funded from .env's test wallet (the drive in the test account,
+// folders and one small upload; files deleted and wallet refunded at the
 // end).
 // Asked by the user: Sync was the only way to see another device's changes.
 // Device B, sitting in a folder, sees A's new folder and upload, follows its
@@ -20,6 +20,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -48,7 +49,7 @@ async function deleteDriveFiles(masterKeyHex) {
   if (!masterKeyHex) return
   const account = deriveStorageKey(hexToBytes(masterKeyHex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   console.log(`${el()} deleted the drive's ${files.length} files`)
 }
@@ -56,6 +57,7 @@ const errors = []
 /** A device: its own context (its own localStorage), the same wallet. */
 async function device(width = 1280) {
   const context = await browser.newContext({ viewport: { width, height: 900 } })
+  await mockAccountService(context)
   const page = await context.newPage()
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   await page.exposeFunction('__eth', async (method, params) => {
@@ -142,7 +144,7 @@ try {
   answerAsks(A.page, (q) => (q.title === 'New folder' ? folderName : true))
   await A.page.goto(base)
   await connectExtension(A.page)
-  await A.page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(A.page)
   await A.page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   masterKeyHex = await A.page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
   await newFolder(A.page, 'Work')
@@ -153,7 +155,7 @@ try {
   await B.context.addInitScript(([a, k]) => localStorage.setItem('0gdrive:masterkey:' + a.toLowerCase(), k), [wallet.address, masterKeyHex])
   const account = deriveStorageKey(hexToBytes(masterKeyHex)).address.toLowerCase()
   let lists = 0
-  B.page.on('request', (r) => r.url().toLowerCase().includes(`/v1/users/${account}/files`) && lists++)
+  B.page.on('request', (r) => /\/v1\/files\?/.test(r.url()) && lists++)
   await B.page.goto(base)
   await connectExtension(B.page)
   await treeRow(B.page, 'Work').waitFor({ timeout: 5 * 60_000 })
@@ -236,5 +238,6 @@ try {
 if (errors.length) console.log(errors.join('\n'))
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)
+await revokeTestKeys()
 await refund(wallet, funder.address)
 process.exit(passed === results.length && errors.length === 0 ? 0 : 1)

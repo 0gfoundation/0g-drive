@@ -2,8 +2,8 @@
 // (whose "Save…" bar, once shown, stops the upload panel's file picker from
 // opening) — in the browser (headless Chromium + dev server) at 390 px with
 // touch and Chrome on iPhone's user agent, with an injected wallet backed by
-// a FRESH key funded from .env's test wallet (the V2 drive's setup deposit
-// and gas, 2 small uploads; files deleted and wallet refunded at the end).
+// a FRESH key funded from .env's test wallet (the drive in the test account, 2
+// small uploads; files deleted and wallet refunded at the end).
 // The share sheet is a stand-in that keeps what it's given and can refuse
 // as iOS does: past the tap that asked for it (NotAllowedError), or
 // cancelled (AbortError). Checks: a row's Download shares the file, with no
@@ -22,6 +22,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -53,7 +54,7 @@ async function deleteDriveFiles(masterKeyHex) {
   if (!masterKeyHex) return
   const account = deriveStorageKey(hexToBytes(masterKeyHex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   console.log(`${el()} deleted the drive's ${files.length} files`)
 }
@@ -84,6 +85,7 @@ async function chromeIOS(context) {
 
 const errors = []
 const context = await browser.newContext({ ...PHONE, userAgent: CRIOS })
+await mockAccountService(context)
 await chromeIOS(context)
 const page = await context.newPage()
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
@@ -168,7 +170,7 @@ try {
   })
   await page.reload()
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
   await page.setInputFiles('.dropzone input[type=file]', [
@@ -258,6 +260,7 @@ try {
 
   // ── another browser (a phone's, not Chrome on iPhone): the usual download
   const other = await browser.newContext(PHONE)
+  await mockAccountService(other)
   const op = await other.newPage()
   op.on('pageerror', (e) => errors.push(`other pageerror: ${e.message}`))
   await op.goto(link)
@@ -277,5 +280,6 @@ try {
 if (errors.length) console.log(errors.join('\n'))
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)
+await revokeTestKeys()
 await refund(wallet, funder.address)
 process.exit(passed === results.length && errors.length === 0 ? 0 : 1)

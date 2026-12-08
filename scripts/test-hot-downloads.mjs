@@ -1,26 +1,16 @@
 // Hot downloads and the free path's limits, against the testnet relayer and
-// its hot nodes, with a fresh storage account funded from the .env wallet.
+// its hot nodes, with a fresh storage key in the test account (scripts/v2-account.mjs).
 // Free reads keep to the relayer's 2 in flight per address (no 429s, small
 // reads first); a big upload is warmed on a hot node; a big file is read
-// from a hot node, paid per byte, and a small one from the free path; an
-// unfunded account, a node serving wrong bytes and a failing node each fall
-// back or move on and still give the file. Every file is deleted at the end.
-// Usage: npm run test:hot-downloads  (reads PRIVATE_KEY from env or .env)
+// from a hot node, paid per byte, and a small one from the free path; a
+// key the account refuses, a node serving wrong bytes and a failing node
+// each fall back or move on and still give the file. Every file is deleted
+// at the end.
+// Usage: npm run test:hot-downloads
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 import { V2Backend, RelayerClient, V2_TESTNET, HOT_MIN_BYTES } from '../core/dist/index.js'
-import { depositSeen } from './lib/deposit.mjs'
-
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const privateKey =
-  process.env.PRIVATE_KEY ?? /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))?.[1]
-if (!privateKey) {
-  console.error('Usage: npm run test:hot-downloads (needs PRIVATE_KEY env or .env)')
-  process.exit(1)
-}
+import { registerTestKey } from './lib/account.mjs'
 
 const t0 = Date.now()
 const stamp = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`
@@ -77,14 +67,9 @@ globalThis.fetch = async (input, init = {}) => {
 }
 const since = (i) => log.slice(i)
 
-const provider = new ethers.JsonRpcProvider(V2_TESTNET.rpc)
-const funder = new ethers.Wallet(privateKey, provider)
 const account = ethers.Wallet.createRandom()
-console.log(`Storage account: ${account.address}`)
-const DEPOSIT = ethers.parseEther(process.env.V2_DEPOSIT ?? '0.05')
-await depositSeen(V2_TESTNET, funder, account.address, DEPOSIT)
-console.log(`${stamp()} deposited ${ethers.formatEther(DEPOSIT)} 0G`)
-const standing = async (a) => (await realFetch(`${V2_TESTNET.relayer}/v1/users/${a}/standing`)).json()
+const { revoke } = await registerTestKey(account)
+console.log(`Storage key: ${account.address}`)
 
 const masterKey = crypto.getRandomValues(new Uint8Array(32))
 const backend = (acct = account, opts = {}) => new V2Backend(new RelayerClient(V2_TESTNET), acct, masterKey, opts)
@@ -168,13 +153,13 @@ await sleep(20_000) // the node fills the whole file in the background
   console.log(`${stamp()} ${mb.toFixed(0)} MB: hot ${hotSecs.toFixed(1)} s (${(mb / hotSecs).toFixed(1)} MB/s), free ${freeSecs.toFixed(1)} s (${(mb / freeSecs).toFixed(1)} MB/s)`)
 }
 
-// --- an account without the hot minimum reads free, and stops asking
+// --- a key the account service refuses (here: one never registered) reads free, and stops asking
 {
   const poor = backend(ethers.Wallet.createRandom())
   const i = log.length
   const r = await read(big, poor)
   const asked = since(i).filter((e) => e.kind === 'ticket')
-  check('an unfunded account is refused a ticket (402)', asked.length === 1 && asked[0].status === 402, asked.map((e) => e.status).join(','))
+  check('a key the account refuses is refused a ticket (401)', asked.length === 1 && asked[0].status === 401, asked.map((e) => e.status).join(','))
   check('… and reads the file free instead', same(r.data, big.bytes) && since(i).some((e) => e.kind === 'free'))
   const j = log.length
   await read(big, poor)
@@ -213,11 +198,10 @@ await sleep(20_000) // the node fills the whole file in the background
   check('… and the file still arrives whole', same(r.data, big.bytes))
 }
 
-const s = await standing(account.address)
-check('hot reads are billed to the account', BigInt(s.hotCharges) > 0n || BigInt(s.outstanding) > 0n, `hotCharges ${s.hotCharges}, outstanding ${s.outstanding}`)
-
+// (what hot reads cost shows in the account's balance at the account service, which a storage key can't read)
 for (const f of files) await main.relayer.delete(account, f.meta.rootHashes[0].slice(2)).catch((e) => console.log(`could not delete ${f.name}: ${e.message}`))
 console.log(`${stamp()} files deleted`)
+await revoke()
 
 console.log(failed ? `${failed} FAILED` : `${passed}/${passed} checks passed`)
 process.exit(failed ? 1 : 0)

@@ -13,6 +13,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { refund } from './lib/refund.mjs'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -71,12 +72,13 @@ async function deleteDriveFiles(masterKeyHex) {
   if (!masterKeyHex) return
   const account = deriveStorageKey(hexToBytes(masterKeyHex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   console.log(`${el()} deleted the drive's ${files.length} files`)
 }
 const net = []
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+await mockAccountService(page)
 const errors = []
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
 const consoleTail = []
@@ -153,8 +155,8 @@ try {
   await page.goto(base)
   await page.evaluate(() => localStorage.setItem('0gdrive:layout', 'grid'))
   await connectExtension(page)
-  // setup: 3 signatures and the storage deposit (one transaction)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  // setup: an email sign-in to 0G Storage, then 3 signatures
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
   step('drive created')
@@ -198,5 +200,6 @@ try {
   if (errors.length) console.log(errors)
   await browser.close()
   await deleteDriveFiles(masterKeyHex)
+  await revokeTestKeys()
   await refund(wallet, funder.address)
 }

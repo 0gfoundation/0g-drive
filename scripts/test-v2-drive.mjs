@@ -1,31 +1,13 @@
 // The drive on 0G Storage V2: DriveStore with the V2 backend (core/v2backend.ts)
-// against the testnet relayer. A fresh storage account, funded from the
-// .env wallet; folders, uploads, rename, move, trash; a restart from the
+// against the testnet relayer. A fresh storage key, registered in the
+// test account (scripts/v2-account.mjs); folders, uploads, rename, move, trash; a restart from the
 // relayer alone; two devices changing the drive at once; a wrong drive key;
 // the root begun alongside its listings, never sent when one fails;
-// superseded versions deleted; then every file of the account deleted.
-// Usage: npm run test:v2-drive  (reads PRIVATE_KEY from env or .env)
+// superseded versions deleted; then every file of the run deleted.
+// Usage: npm run test:v2-drive
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import {
-  DriveStore,
-  V2Backend,
-  RelayerClient,
-  V2_TESTNET,
-  storageBalance,
-  TRASH_PATH,
-} from '../core/dist/index.js'
-import { depositSeen } from './lib/deposit.mjs'
-
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const privateKey =
-  process.env.PRIVATE_KEY ?? /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))?.[1]
-if (!privateKey) {
-  console.error('Usage: npm run test:v2-drive (needs PRIVATE_KEY env or .env)')
-  process.exit(1)
-}
+import { DriveStore, V2Backend, RelayerClient, V2_TESTNET, TRASH_PATH } from '../core/dist/index.js'
+import { registerTestKey, runFiles } from './lib/account.mjs'
 
 const t0 = Date.now()
 const stamp = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`
@@ -37,19 +19,16 @@ function check(name, ok, detail = '') {
   console.log(`${stamp()} ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
-const provider = new ethers.JsonRpcProvider(V2_TESTNET.rpc)
-const funder = new ethers.Wallet(privateKey, provider)
-const account = ethers.Wallet.createRandom() // the storage account (the app derives it from the recovery signature)
+const account = ethers.Wallet.createRandom() // the drive's storage key (the app derives it from the drive key)
 const relayer = new RelayerClient(V2_TESTNET)
-console.log(`Storage account: ${account.address}`)
-
-const DEPOSIT = ethers.parseEther(process.env.V2_DEPOSIT ?? '0.05')
-await depositSeen(V2_TESTNET, funder, account.address, DEPOSIT)
-console.log(`${stamp()} deposited ${ethers.formatEther(DEPOSIT)} 0G`)
+const { revoke } = await registerTestKey(account)
+console.log(`Storage key: ${account.address}`)
 
 const masterKey = crypto.getRandomValues(new Uint8Array(32))
+// the card names the storage key, as the app's do: the test account holds other runs' drives too
+const card = { v: 1, account: account.address.toLowerCase() }
 const newStore = (key = masterKey) =>
-  new DriveStore(new V2Backend(new RelayerClient(V2_TESTNET), account, key))
+  new DriveStore(new V2Backend(new RelayerClient(V2_TESTNET), account, key, { card }))
 
 const fileKeys = new Map()
 const bytesOf = new Map()
@@ -83,15 +62,7 @@ async function upload(store, path, files) {
   )
   return { res, metas }
 }
-async function listAll() {
-  const out = []
-  for (let before; ; ) {
-    const page = await relayer.list(account.address, { limit: 100, before })
-    out.push(...page.files)
-    if (!page.next || page.files.length === 0) return out
-    before = page.next
-  }
-}
+const listAll = () => runFiles(relayer, account)
 const names = (folder) => (folder?.files ?? []).map((f) => f.name).sort().join(', ')
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
 
@@ -276,17 +247,16 @@ try {
     `roots sent: ${spans.filter((x) => !x.listing && !x.error).length}`
   )
 
-  const balance = await storageBalance(V2_TESTNET, account.address)
-  console.log(`${stamp()} storage balance left: ${ethers.formatEther(balance)} of ${ethers.formatEther(DEPOSIT)} 0G`)
 } catch (err) {
   failed++
   console.log(`${stamp()} ERROR ${err.stack ?? err}`)
 } finally {
-  // clean up: stop paying for every file of this test account
+  // clean up: stop paying for every file of this run
   const left = await listAll().catch(() => [])
   let deleted = 0
   for (const f of left) await relayer.delete(account, f.dataHash).then(() => deleted++, () => undefined)
   console.log(`${stamp()} deleted ${deleted}/${left.length} test files`)
+  await revoke()
 }
 
 console.log(`\n${passed}/${passed + failed} checks passed`)

@@ -19,6 +19,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -40,7 +41,7 @@ const check = (name, ok, detail = '') => {
 
 const funder = new ethers.Wallet(funderKey, provider)
 const wallet = ethers.Wallet.createRandom().connect(provider)
-// the drive's first storage deposit (0.1 0G) and gas; what's left is refunded at the end
+// the drive sends no transaction now; what's left is refunded at the end
 await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther(process.env.V2_FUNDING ?? '2') })).wait()
 step(`wallet ${wallet.address} funded`)
 
@@ -51,6 +52,7 @@ const routerBodies = []
 
 async function open(viewport, label) {
   const context = await browser.newContext({ viewport, ...(viewport.width < 500 ? { isMobile: true, hasTouch: true } : {}) })
+  await mockAccountService(context)
   const page = await context.newPage()
   page.on('pageerror', (e) => errors.push(`${label} pageerror: ${e.message}`))
   page.on('console', (m) => {
@@ -151,7 +153,7 @@ try {
   drivePage = page
   await page.goto(base)
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 120_000 })
   await page.setInputFiles('.dropzone input[type=file]', [
     { name: FILE_NAME, mimeType: 'text/plain', buffer: Buffer.from('private notes ' + Date.now()) },
@@ -332,7 +334,7 @@ try {
   if (hex) {
     const account = deriveStorageKey(hexToBytes(hex))
     const relayer = new RelayerClient(V2_TESTNET)
-    const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+    const files = await runFiles(relayer, account)
     for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
     step(`deleted the drive's ${files.length} files`)
   }
@@ -340,5 +342,6 @@ try {
   console.log(`${pass}/${results.length} checks passed`)
   process.exitCode = pass === results.length && errors.length === 0 ? 0 : 1
   await browser.close()
+  await revokeTestKeys()
   await refund(wallet, funder.address)
 }

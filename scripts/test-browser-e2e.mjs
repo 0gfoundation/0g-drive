@@ -1,8 +1,8 @@
 // Full in-browser test of the app (headless Chromium + dev server), with an
 // injected EIP-1193 wallet backed by a FRESH key funded from .env's test
-// wallet (gas and the first storage deposit). Exercises the real UI end to
+// wallet (the drive in the test account). Exercises the real UI end to
 // end on 0G Storage V2 and counts wallet prompts:
-//   create drive (3 signatures + 1 deposit) → new folder → uploads (no
+//   create drive (sign-in, 3 signatures) → new folder → uploads (no
 //   prompt) → smart search (Chinese queries) → organize suggestion → move →
 //   reload from 0G → preview a file → trash and restore (no prompt). The
 //   drive's files are deleted at the end.
@@ -17,6 +17,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -71,6 +72,7 @@ async function rpc(method, params) {
 
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+await mockAccountService(page)
 const errors = []
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
 const consoleTail = []
@@ -135,7 +137,7 @@ async function deleteDriveFiles(keyHex) {
   if (!keyHex) return
   const account = deriveStorageKey(hexToBytes(keyHex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   step(`deleted the drive's ${files.length} files`)
 }
@@ -173,9 +175,9 @@ const check = (name, ok, detail = '') => {
 try {
   await page.goto(base)
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
-  check('drive created: 3 signatures + 1 deposit transaction', prompts.sign === 3 && prompts.tx === 1, JSON.stringify(prompts))
+  check('drive created: 3 signatures, no transaction', prompts.sign === 3 && prompts.tx === 0, JSON.stringify(prompts))
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
 
   let asked = prompts.tx + prompts.sign
@@ -287,5 +289,6 @@ try {
   process.exitCode = pass === results.length && errors.length === 0 ? 0 : 1
   await browser.close()
   await deleteDriveFiles(masterKeyHex)
+  await revokeTestKeys()
   await refund(wallet, funder.address)
 }

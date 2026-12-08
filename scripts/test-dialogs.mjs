@@ -1,10 +1,9 @@
 // The drive's own confirm and prompt boxes, in place of the browser's, in
 // the browser (headless Chromium + dev server), with an injected wallet
-// backed by a FRESH key funded from .env's test wallet (the V2 drive's setup
-// deposit and gas, one folder, one small upload; files deleted and wallet
-// refunded at the end).
+// backed by a FRESH key funded from .env's test wallet (one folder, one
+// small upload; files deleted and wallet refunded at the end).
 // Reported by the user: "Delete forever" and the deposit box used the
-// browser's own style. New folder, Deposit and Delete forever open the
+// browser's own style. New folder and Delete forever open the
 // drive's dialog: fields checked as you type, Enter / Escape / a click
 // outside, a red button and focus on Cancel for what can't be undone, a
 // bottom sheet at 390 px, and never a browser dialog.
@@ -18,6 +17,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -46,12 +46,13 @@ async function deleteDriveFiles(masterKeyHex) {
   if (!masterKeyHex) return
   const account = deriveStorageKey(hexToBytes(masterKeyHex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   console.log(`${el()} deleted the drive's ${files.length} files`)
 }
 const errors = []
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+await mockAccountService(context)
 const page = await context.newPage()
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
 await page.exposeFunction('__eth', async (method, params) => {
@@ -119,7 +120,7 @@ try {
   })
   await page.reload()
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
 
@@ -164,21 +165,6 @@ try {
   const clash = (await ask.locator('.error-text').textContent({ timeout: 2000 }).catch(() => '')).trim()
   check('a folder name already here is refused before anything is sent', /already a folder named “Recipes”/.test(clash), JSON.stringify(clash))
   await ask.getByRole('button', { name: 'Cancel' }).click()
-
-  // Deposit: amount field with a suggestion, checked; Cancel sends nothing
-  const nonce = await provider.getTransactionCount(wallet.address)
-  await page.locator('.sec-row[data-row="storage"] button').click()
-  await ask.waitFor({ timeout: 5000 })
-  const dep = await ask.evaluate((m) => ({ text: m.textContent, value: m.querySelector('input')?.value, mode: m.querySelector('input')?.inputMode }))
-  check('Deposit asks for the amount in the drive’s dialog, suggested amount filled in, says 1 wallet transaction',
-    /approve 1 transaction/.test(dep.text) && Number(dep.value) > 0 && dep.mode === 'decimal', JSON.stringify(dep))
-  await field.fill('lots')
-  const amountProblem = (await ask.locator('.error-text').textContent({ timeout: 2000 }).catch(() => '')).trim()
-  check('an amount that isn’t a number is refused in the dialog', /amount of 0G/.test(amountProblem) && (await shown()), JSON.stringify(amountProblem))
-  await ask.getByRole('button', { name: 'Cancel' }).click()
-  await page.waitForTimeout(2000)
-  check('Cancel: no transaction, the button is back to “Deposit”',
-    (await provider.getTransactionCount(wallet.address)) === nonce && (await page.locator('.sec-row[data-row="storage"] button').textContent()).trim() === 'Deposit')
 
   // Delete forever: red action, focus on Cancel, Enter there cancels
   await page.setInputFiles('.dropzone input[type=file]', [{ name: 'keep.txt', mimeType: 'text/plain', buffer: Buffer.from('ask dialog probe\n') }])
@@ -236,5 +222,6 @@ try {
 if (errors.length) console.log(errors.join('\n'))
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)
+await revokeTestKeys()
 await refund(wallet, funder.address)
 process.exit(passed === results.length && errors.length === 0 ? 0 : 1)

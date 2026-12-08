@@ -22,6 +22,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -46,6 +47,7 @@ step(`fresh wallet ${wallet.address} funded`)
 const browser = await chromium.launch()
 const errors = []
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+await mockAccountService(context)
 const page = await context.newPage()
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
 let txs = 0
@@ -107,7 +109,7 @@ async function deleteDriveFiles(pg = page, address = wallet.address) {
   if (!hex) return
   const account = deriveStorageKey(hexToBytes(hex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   step(`deleted the drive's ${files.length} files`)
 }
@@ -147,7 +149,7 @@ const upload = async (files) => {
 try {
   await page.goto(base)
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 120_000 })
   await upload([['A.TXT', 'root file']])
   await newFolder('Docs')
@@ -318,5 +320,6 @@ try {
 if (errors.length) console.log(errors.join('\n'))
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)
+await revokeTestKeys()
 await refund(wallet, funder.address)
 process.exit(passed === results.length && errors.length === 0 ? 0 : 1)

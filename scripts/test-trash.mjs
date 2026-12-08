@@ -1,6 +1,6 @@
 // Trash and real deletion, in the browser (headless Chromium + dev server),
 // with an injected wallet backed by a FRESH key funded from .env's test
-// wallet (the V2 drive's setup deposit and gas, 3 small uploads; files
+// wallet (the drive in the test account, 3 small uploads; files
 // deleted and wallet refunded at the end). Checks: Trash says files go
 // after 30 days and each shows its days left; "Delete forever" on a
 // selection and "Empty trash" warn first, empty the trash, and delete the
@@ -17,6 +17,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes, DriveStore, V2Backend } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -45,12 +46,13 @@ async function deleteDriveFiles(masterKeyHex) {
   if (!masterKeyHex) return
   const account = deriveStorageKey(hexToBytes(masterKeyHex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   console.log(`${el()} deleted the drive's ${files.length} files`)
 }
 const errors = []
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+await mockAccountService(context)
 const page = await context.newPage()
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
 await page.exposeFunction('__eth', async (method, params) => {
@@ -101,15 +103,7 @@ await context.addInitScript(() => {
 
 const strip = (h) => h.replace(/^0x/i, '').toLowerCase()
 let account = null
-const storedHashes = async () => {
-  const out = new Set()
-  for (let before; ; ) {
-    const page = await new RelayerClient(V2_TESTNET).list(account.address, { limit: 100, before })
-    page.files.forEach((f) => out.add(strip(f.dataHash)))
-    if (!page.next || page.files.length === 0) return out
-    before = page.next
-  }
-}
+const storedHashes = async () => new Set((await runFiles(new RelayerClient(V2_TESTNET), account)).map((f) => strip(f.dataHash)))
 /** Until none of `hashes` is stored (deletes run in the background), or 60 s; those left. */
 async function goneSoon(hashes) {
   const end = Date.now() + 60_000
@@ -132,7 +126,7 @@ try {
   })
   await page.reload()
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
   account = deriveStorageKey(hexToBytes(masterKeyHex))
@@ -201,5 +195,6 @@ try {
 if (errors.length) console.log(errors.join('\n'))
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)
+await revokeTestKeys()
 await refund(wallet, funder.address)
 process.exit(passed === results.length && errors.length === 0 ? 0 : 1)

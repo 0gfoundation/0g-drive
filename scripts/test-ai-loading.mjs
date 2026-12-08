@@ -8,7 +8,7 @@
 //     with smart search turned on): the files download at open, and the
 //     first photo search builds CLIP's text half from the cache (timed)
 // Each part makes a V2 drive on a FRESH key funded from .env's test wallet
-// (the setup deposit and gas); the drives' files are deleted and the
+// (the drive in the test account); the drives' files are deleted and the
 // wallets refunded at the end. Needs the model CDNs (or the app's /_models route).
 // Usage: node scripts/test-ai-loading.mjs [http://localhost:5173]
 import { chromium } from 'playwright'
@@ -21,6 +21,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -66,7 +67,7 @@ async function deleteDriveFiles(masterKeyHex) {
   if (!masterKeyHex) return
   const account = deriveStorageKey(hexToBytes(masterKeyHex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   step(`deleted the drive's ${files.length} files`)
 }
@@ -81,8 +82,8 @@ async function openDrive(contextOpts) {
   const s = await openPage(contextOpts, wallet)
   await s.page.goto(base)
   await connectExtension(s.page)
-  // setup: 3 signatures and the storage deposit (one transaction)
-  await s.page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  // setup: an email sign-in to 0G Storage, then 3 signatures
+  await createDrive(s.page)
   await s.page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   driveKeys.push(await s.page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address))
   return s
@@ -91,6 +92,7 @@ async function openDrive(contextOpts) {
 /** A context with `wallet` injected (and `storageState`, e.g. a drive key), not yet loaded. */
 async function openPage(contextOpts, wallet, extraInit = '') {
   const context = await browser.newContext(contextOpts)
+  await mockAccountService(context)
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -202,6 +204,8 @@ try {
     declined.asked && !declined.checked && declined.downloads === 0, JSON.stringify(declined))
   check('phone: no page errors', phone.errors.length === 0, phone.errors.join(' | '))
   await phone.context.close()
+  // one drive per account (D48): the next wallet's drive can't be made while this one is there
+  await deleteDriveFiles(driveKeys.pop())
 
   // ── desktop: the text model now, the photo models on the first photo
   const desk = await openDrive({ viewport: { width: 1280, height: 900 } })
@@ -269,6 +273,7 @@ try {
 } finally {
   await browser.close()
   for (const k of driveKeys) await deleteDriveFiles(k)
+  await revokeTestKeys()
   for (const w of wallets) await refund(w, funder.address)
 }
 

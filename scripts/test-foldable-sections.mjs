@@ -1,9 +1,9 @@
 // Foldable sidebar sections, in the browser (headless Chromium + dev server),
 // with an injected wallet backed by a FRESH key funded from .env's test
-// wallet (the V2 drive's setup deposit and gas; files deleted and wallet
+// wallet (the drive in the test account; files deleted and wallet
 // refunded at the end). Checks: Storage, Security and On-device AI start
 // open, their headings are buttons; folded, each body is hidden and the
-// heading carries a summary (the balance, what Security lacks, AI off);
+// heading carries a summary (the standing, what Security lacks, AI off);
 // folding is remembered after a reload; the assistant pointing at a row in
 // a folded section unfolds it first (a stand-in page on the assistant's
 // address sends the assistant's "show" message, no Router involved);
@@ -18,6 +18,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -46,12 +47,13 @@ async function deleteDriveFiles(masterKeyHex) {
   if (!masterKeyHex) return
   const account = deriveStorageKey(hexToBytes(masterKeyHex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   console.log(`${el()} deleted the drive's ${files.length} files`)
 }
 const errors = []
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+await mockAccountService(context)
 const page = await context.newPage()
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
 await page.exposeFunction('__eth', async (method, params) => {
@@ -136,10 +138,10 @@ try {
   await page.evaluate(() => localStorage.setItem('0gdrive:smart-search', 'off'))
   await page.reload()
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
-  await page.waitForFunction(() => /[0-9]/.test(document.querySelector('.sec-row[data-row="storage"] .sec-status')?.textContent ?? ''), null, { timeout: 60_000 })
+  await page.waitForFunction(() => /Active/.test(document.querySelector('.sec-row[data-row="storage"] .sec-status')?.textContent ?? ''), null, { timeout: 60_000 })
 
   let s = byId(await sections())
   check(
@@ -152,14 +154,14 @@ try {
   s = byId(await sections())
   check('folded: each body hidden, aria-expanded false', IDS.every((id) => s[id].expanded === 'false' && !s[id].bodyShown), JSON.stringify(s))
   check(
-    'folded headings summarise: the balance, what Security lacks, AI off',
-    /^0\.1\d* 0G$/.test(s.storage.summary ?? '') && s.security.summary === 'Password not set' && s['on-device-ai'].summary === 'Off',
+    'folded headings summarise: the account’s standing, what Security lacks, AI off',
+    s.storage.summary === 'Active' && s.security.summary === 'Password not set' && s['on-device-ai'].summary === 'Off',
     JSON.stringify(IDS.map((id) => s[id].summary))
   )
 
   await page.reload() // reconnects by itself
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 3 * 60_000 })
-  await page.waitForFunction(() => /0G/.test(document.querySelector('[data-guide="storage"] .sec-summary')?.textContent ?? ''), null, { timeout: 60_000 })
+  await page.waitForFunction(() => /Active/.test(document.querySelector('[data-guide="storage"] .sec-summary')?.textContent ?? ''), null, { timeout: 60_000 })
   s = byId(await sections())
   check('after a reload the sections are still folded', IDS.every((id) => s[id].expanded === 'false' && !s[id].bodyShown), JSON.stringify(s))
 
@@ -197,7 +199,7 @@ try {
       scroll: document.documentElement.scrollWidth - window.innerWidth,
     }
   })
-  check('390 px: headings and summaries inside the drawer, no horizontal scroll', phone.inside && phone.headings === 3 && /0G/.test(phone.summary ?? '') && phone.scroll <= 0, JSON.stringify(phone))
+  check('390 px: headings and summaries inside the drawer, no horizontal scroll', phone.inside && phone.headings === 3 && phone.summary === 'Active' && phone.scroll <= 0, JSON.stringify(phone))
 } catch (e) {
   check('run completed', false, e.message.split('\n').slice(0, 6).join(' | '))
 } finally {
@@ -208,5 +210,6 @@ try {
 if (errors.length) console.log(errors.join('\n'))
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)
+await revokeTestKeys()
 await refund(wallet, funder.address)
 process.exit(passed === results.length && errors.length === 0 ? 0 : 1)

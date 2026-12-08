@@ -18,6 +18,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -42,6 +43,7 @@ let signs = 0
 
 const browser = await chromium.launch()
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+await mockAccountService(context)
 const page = await context.newPage()
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
@@ -104,7 +106,7 @@ async function deleteDriveFiles(pg = page, address = wallet.address) {
   if (!hex) return
   const account = deriveStorageKey(hexToBytes(hex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   step(`deleted the drive's ${files.length} files`)
 }
@@ -147,7 +149,7 @@ const reloadWithoutDeviceEntries = async () => {
 try {
   await page.goto(base)
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 120_000 })
   promptAnswer = 'Recipes'
   await page.getByRole('button', { name: 'New folder', exact: true }).click()
@@ -211,6 +213,7 @@ try {
 } finally {
   await deleteDriveFiles()
   await browser.close()
+  await revokeTestKeys()
   await refund(wallet, funder.address)
 }
 console.log(failed ? `${failed} FAILED` : 'BACKGROUND INDEX TEST PASSED ✓')

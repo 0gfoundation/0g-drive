@@ -16,6 +16,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes, DriveStore, V2Backend } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -40,6 +41,7 @@ let txs = 0
 let signs = 0
 const browser = await chromium.launch()
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+await mockAccountService(context)
 const page = await context.newPage()
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
@@ -118,7 +120,7 @@ const store = () => new DriveStore(new V2Backend(new RelayerClient(V2_TESTNET), 
 try {
   await page.goto(base)
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   mk = hexToBytes(await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address))
   await page.setInputFiles('.dropzone input[type=file]', [NAME, BILL].map((name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name === NAME ? TEXT : BILL_TEXT) })))
@@ -177,10 +179,11 @@ try {
   if (mk) {
     const account = deriveStorageKey(mk)
     const relayer = new RelayerClient(V2_TESTNET)
-    const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+    const files = await runFiles(relayer, account)
     for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
     step(`deleted the drive's ${files.length} files`)
   }
+  await revokeTestKeys()
   await refund(wallet, funder.address)
 }
 if (errors.length) console.log(errors.join('\n'))

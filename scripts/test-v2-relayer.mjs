@@ -1,17 +1,17 @@
 // Proof of concept: the drive's V2 storage path from a real browser, through
 // the testnet relayer (core/v2relayer.ts). The page runs on its own origin,
 // so every call crosses CORS as the drive's would. Per engine:
-//   - the storage key derives from the drive recovery signature, in the page
+//   - the storage key derives from a drive key, in the page
 //   - an encrypted file uploads (parts in parallel, two connections dropped
 //     on the way), with the page's clock 30 minutes off
 //   - the same bytes again are a dedup
-//   - an encrypted root manifest uploads last, and the listing finds it as
-//     the account's newest file
+//   - an encrypted root manifest uploads last, and the (signed) listing finds
+//     it as the account's newest file
 //   - the file downloads, cut midway and resumed, and hashes back the same
 //   - both are deleted and leave the listing
-// WebKit at phone size, Chromium at desktop size. Funded: the first run
-// deposits 0.05 testnet 0G into the storage account from .env's PRIVATE_KEY
-// (the vault has no withdraw; files are deleted at the end, so rent is tiny).
+// WebKit at phone size, Chromium at desktop size. The storage key is
+// registered in the test account (scripts/v2-account.mjs) and revoked at
+// the end; files are deleted at the end, so rent is tiny.
 //   node scripts/test-v2-relayer.mjs [MiB, default 16]
 import { webkit, chromium } from 'playwright'
 import { ethers } from 'ethers'
@@ -19,9 +19,8 @@ import { build } from 'esbuild'
 import { readFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { RECOVERY_SIGN_MESSAGE } from '../core/dist/recovery.js'
-import { V2_TESTNET, deriveStorageKey, storageBalance } from '../core/dist/v2relayer.js'
-import { depositSeen } from './lib/deposit.mjs'
+import { V2_TESTNET, deriveStorageKey } from '../core/dist/v2relayer.js'
+import { registerTestKey } from './lib/account.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MiB = Number(process.argv[2] ?? 16)
@@ -34,22 +33,11 @@ const check = (name, ok, detail = '') => {
   console.log(`${at()} ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
-// the storage account: the funding wallet's recovery signature, as a drive user's would be
-const privateKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))?.[1]
-if (!privateKey) throw new Error('PRIVATE_KEY missing from .env')
-const provider = new ethers.JsonRpcProvider(V2_TESTNET.rpc, V2_TESTNET.chainId, { staticNetwork: true })
-const wallet = new ethers.Wallet(privateKey, provider)
-const recoverySig = await wallet.signMessage(RECOVERY_SIGN_MESSAGE)
-// a stand-in drive key, the same every run (so is the account and its deposit)
-const account = deriveStorageKey(ethers.getBytes(ethers.sha256(recoverySig))).address
-let balance = await storageBalance(V2_TESTNET, account)
-console.log(`${at()} storage account ${account}, balance ${ethers.formatEther(balance)} 0G`)
-if (balance < ethers.parseEther('0.01')) {
-  console.log(`${at()} depositing 0.05 0G from ${wallet.address}`)
-  await depositSeen(V2_TESTNET, wallet, account, ethers.parseEther('0.05'))
-  balance = await storageBalance(V2_TESTNET, account)
-  console.log(`${at()} balance now ${ethers.formatEther(balance)} 0G`)
-}
+// a drive key of this run; the page derives its storage key, registered here first
+const masterKeyHex = ethers.hexlify(crypto.getRandomValues(new Uint8Array(32)))
+const account = deriveStorageKey(ethers.getBytes(masterKeyHex)).address
+const { revoke } = await registerTestKey(deriveStorageKey(ethers.getBytes(masterKeyHex)))
+console.log(`${at()} storage key ${account}`)
 
 const bundle = (
   await build({
@@ -65,7 +53,7 @@ const html = `<!doctype html><meta name=viewport content="width=device-width,ini
 <p id=status>loading</p><script type=module>import * as V2 from '/v2.js'; window.V2 = V2; document.getElementById('status').textContent = 'ready'</script>`
 
 /** Everything the page does; returns what it saw. Runs in the browser. */
-async function inPage({ recoverySig, mib, partChunks }) {
+async function inPage({ masterKeyHex, mib, partChunks }) {
   const { RelayerClient, V2_TESTNET, deriveStorageKey, hashBlob, ethers } = window.V2
   const out = { steps: [] }
   const step = (name, extra = {}) => out.steps.push({ name, ms: Math.round(performance.now() - t), ...extra })
@@ -75,7 +63,7 @@ async function inPage({ recoverySig, mib, partChunks }) {
   const realNow = Date.now
   Date.now = () => realNow() + 30 * 60_000
   const client = new RelayerClient(V2_TESTNET)
-  const key = deriveStorageKey(ethers.getBytes(ethers.sha256(recoverySig)))
+  const key = deriveStorageKey(ethers.getBytes(masterKeyHex))
   out.account = key.address
   const info = await client.info()
   out.chunkSize = info.chunkSize
@@ -86,9 +74,6 @@ async function inPage({ recoverySig, mib, partChunks }) {
   for (let i = 0; i < plain.length; i += 65536) crypto.getRandomValues(plain.subarray(i, i + 65536))
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const file = new Blob([iv, await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, plain)])
-
-  // leftovers of an earlier, failed run
-  for (const f of (await client.list(key.address)).files) await client.delete(key, f.dataHash)
 
   t = performance.now()
   let progressCalls = 0
@@ -108,7 +93,7 @@ async function inPage({ recoverySig, mib, partChunks }) {
 
   // find the latest root as a fresh device would: the account's newest file, decrypted
   t = performance.now()
-  const listed = await client.list(key.address)
+  const listed = await client.list(key)
   const newest = listed.files[0]
   const rootBack = new Uint8Array(await (await client.download(newest.dataHash)).blob.arrayBuffer())
   const magic = new TextDecoder().decode(rootBack.slice(0, 13))
@@ -123,8 +108,10 @@ async function inPage({ recoverySig, mib, partChunks }) {
   t = performance.now()
   const del1 = await client.delete(key, up.dataHash)
   const del2 = await client.delete(key, rootUp.dataHash)
-  const after = await client.list(key.address)
-  step('delete', { deleted: [del1.deletedAt > 0, del2.deletedAt > 0], left: after.files.length })
+  // the test account holds other runs' files too: these two are gone from it
+  const after = await client.list(key)
+  const gone = [up.dataHash, rootUp.dataHash].map((h) => h.replace(/^0x/, ''))
+  step('delete', { deleted: [del1.deletedAt > 0, del2.deletedAt > 0], left: after.files.filter((f) => gone.includes(f.dataHash.replace(/^0x/, ''))).length })
   Date.now = realNow
   out.fitsWidth = document.documentElement.scrollWidth <= innerWidth
   return out
@@ -167,7 +154,7 @@ async function run(engine, label, viewport, partChunks) {
   try {
     await page.goto(ORIGIN + '/')
     await page.waitForFunction(() => document.getElementById('status')?.textContent === 'ready')
-    const out = await page.evaluate(inPage, { recoverySig, mib: MiB, partChunks })
+    const out = await page.evaluate(inPage, { masterKeyHex, mib: MiB, partChunks })
     const s = Object.fromEntries(out.steps.map((x) => [x.name, x]))
     const mbps = (x) => ((x.bytes / 1048576) / (x.ms / 1000)).toFixed(1)
     check(`${label}: the page derives the storage account`, out.account === account, out.account)
@@ -181,7 +168,7 @@ async function run(engine, label, viewport, partChunks) {
     check(`${label}: the download, cut after 3 MiB, resumes and hashes the same`,
       s.download.sameHash && s.download.resumes === 1 && net.cut === 1,
       `${(s.download.ms / 1000).toFixed(1)} s (${mbps(s.download)} MiB/s), ${s.download.resumes} resume(s)`)
-    check(`${label}: both deleted, the listing is empty`, s.delete.deleted.every(Boolean) && s.delete.left === 0, `${s.delete.ms} ms`)
+    check(`${label}: both deleted, gone from the listing`, s.delete.deleted.every(Boolean) && s.delete.left === 0, `${s.delete.ms} ms`)
     // the browser makes the preflights itself, out of the routes' sight: every call above answering is the proof
     check(`${label}: no call blocked by CORS`, net.corsBlocked === 0)
     if (viewport.width < 500) check(`${label}: the page fits the phone`, out.fitsWidth)
@@ -195,7 +182,6 @@ async function run(engine, label, viewport, partChunks) {
 
 await run(webkit, 'WebKit, phone', { width: 390, height: 844 }, 4)
 await run(chromium, 'Chromium, desktop', { width: 1280, height: 900 }, 16)
-balance = await storageBalance(V2_TESTNET, account)
-console.log(`${at()} storage balance after: ${ethers.formatEther(balance)} 0G`)
+await revoke()
 console.log(failed ? `${failed} FAILED` : 'V2 RELAYER POC PASSED ✓')
 process.exitCode = failed ? 1 : 0

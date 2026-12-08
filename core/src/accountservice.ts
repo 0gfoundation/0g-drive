@@ -1,0 +1,160 @@
+/**
+ * The 0G account service (Storage v0.2.0): who owns and pays for files.
+ *
+ * Every request that stores, lists or pays is signed by a storage key
+ * registered here, and the key's account owns the files and pays for them
+ * (in USD; on the testnet 0G staff credit accounts). The drive's storage
+ * key, derived from the drive master key (deriveStorageKey), is registered
+ * once in the user's personal account, signed in by an emailed code; a new
+ * device finds the drive through a session key, a short-lived key bound to
+ * that sign-in. The service answers no CORS, so the page reaches it through
+ * the drive's own relay (web/api/account.ts); Node calls it directly.
+ * See docs/decisions.md D48.
+ */
+
+/** A refusal: `{"error": {"code", "message"}}` and its status. */
+export class AccountServiceError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string
+  ) {
+    super(message)
+    this.name = 'AccountServiceError'
+  }
+}
+
+/** A sign-in's answer. */
+export interface AccountSession {
+  session: string
+  /** unix seconds */
+  expires_at: number
+  user_id: string
+  created: boolean
+  email_bound: boolean
+}
+
+export interface ServiceAccount {
+  id: string
+  kind: 'personal' | 'org'
+  name: string
+  status: 'active' | 'closing' | 'closed'
+  role: string
+  /** the caller's principal in it */
+  principal_id: string
+}
+
+export interface ServiceKey {
+  id: string
+  type: 'signed' | 'bearer'
+  address?: string
+  account_id: string
+  principal_id: string
+  kind: 'key' | 'session'
+  purpose: 'product' | 'mgmt'
+  name: string
+  products?: string[]
+  /** unix seconds; 0 is none */
+  expires_at: number
+}
+
+/** What signs a key's registration (EIP-191): an ethers Wallet. */
+export interface MessageSigner {
+  address: string
+  signMessage(message: string): Promise<string>
+}
+
+/** The name the drive's storage keys are registered under: how a sign-in sees that the account has a drive. */
+export const DRIVE_KEY_NAME = '0GDrive'
+
+export class AccountService {
+  constructor(
+    /** `https://…`, or the drive's relay path (`/_account`) in the page */
+    readonly base: string,
+    /** a session, or a management key (`mk-…`) */
+    readonly token?: string
+  ) {}
+
+  /** The same service, signed in with `token`. */
+  with(token: string): AccountService {
+    return new AccountService(this.base, token)
+  }
+
+  async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = {}
+    if (body !== undefined) headers['content-type'] = 'application/json'
+    if (this.token) headers.authorization = `Bearer ${this.token}`
+    const res = await fetch(this.base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    const text = await res.text()
+    let json: any = {}
+    try {
+      json = text ? JSON.parse(text) : {}
+    } catch {
+      json = { error: { code: 'malformed', message: text.slice(0, 200) || res.statusText } }
+    }
+    if (!res.ok) throw new AccountServiceError(res.status, json.error?.code ?? 'error', json.error?.message ?? `account service answered ${res.status}`)
+    return json as T
+  }
+
+  /** Mail a sign-in code to `address`. */
+  async emailStart(address: string): Promise<void> {
+    await this.call('POST', '/v1/auth/email/start', { address })
+  }
+
+  /** Sign in with the mailed code (the first sign-in makes the user and their personal account). */
+  emailVerify(address: string, code: string): Promise<AccountSession> {
+    return this.call('POST', '/v1/auth/email/verify', { address, code })
+  }
+
+  /** The signed-in user's personal account. */
+  async personalAccount(): Promise<ServiceAccount> {
+    const { accounts } = await this.call<{ accounts: ServiceAccount[] }>('GET', '/v1/accounts')
+    const personal = accounts.find((a) => a.kind === 'personal')
+    if (!personal) throw new AccountServiceError(404, 'not_found', 'no personal account')
+    return personal
+  }
+
+  /** Live keys of the account: the caller's own (all of them, for an owner). */
+  async keys(account: string): Promise<ServiceKey[]> {
+    return (await this.call<{ keys: ServiceKey[] }>('GET', `/v1/accounts/${encodeURIComponent(account)}/keys`)).keys
+  }
+
+  /**
+   * Register `key` as a long-lived storage key of `account` for `principal`:
+   * the key signs the registration over a fresh nonce, so it never leaves
+   * the caller. An address is registered once, ever (409 key_taken).
+   */
+  async registerStorageKey(key: MessageSigner, account: string, principal: string, name = DRIVE_KEY_NAME): Promise<ServiceKey> {
+    const proof = await this.proof(key, account, principal)
+    return this.call('POST', `/v1/accounts/${encodeURIComponent(account)}/keys`, {
+      type: 'signed',
+      purpose: 'product',
+      principal_id: principal,
+      name,
+      products: ['storage'],
+      expires_at: 0,
+      ...proof,
+    })
+  }
+
+  /** Register `key` as a session key of `account` (it lives at most `ttlSecs`, and never past the session). */
+  async registerSessionKey(key: MessageSigner, account: string, principal: string, ttlSecs: number): Promise<ServiceKey> {
+    const proof = await this.proof(key, account, principal)
+    return this.call('POST', `/v1/accounts/${encodeURIComponent(account)}/session-keys`, { product: 'storage', ttl_secs: ttlSecs, ...proof })
+  }
+
+  /** Revoke a key (a session, or a management key with keys:manage). */
+  async revoke(keyId: string): Promise<void> {
+    await this.call('DELETE', `/v1/keys/${encodeURIComponent(keyId)}`)
+  }
+
+  private async proof(key: MessageSigner, account: string, principal: string) {
+    const { nonce } = await this.call<{ nonce: string }>('POST', '/v1/keys/nonce')
+    return { address: key.address, nonce, signature: await key.signMessage(keyRegistrationMessage(account, principal, nonce)) }
+  }
+}
+
+/** What a key signs to be registered (the account service's wording, byte for byte). */
+export function keyRegistrationMessage(account: string, principal: string, nonce: string): string {
+  return `0G account key\naccount: ${account}\nprincipal: ${principal}\nnonce: ${nonce}`
+}

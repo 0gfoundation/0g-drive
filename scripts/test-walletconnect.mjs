@@ -2,8 +2,8 @@
 // and a scripted wallet in Node that pairs through WalletConnect's real
 // relay, as a phone wallet would). A FRESH funded wallet; spends a little:
 //   desktop: "Get started with a phone wallet" → QR code; the wallet pairs
-//   with the code's link; creating the drive (3 signatures, 1 deposit
-//   transaction) is approved in the wallet, with an "approve on your phone"
+//   with the code's link; creating the drive (3 signatures) is approved in
+//   the wallet, with an "approve on your phone"
 //   note while it waits; an upload then needs no approval (0G Storage V2);
 //   no WalletConnect analytics and no reads through WalletConnect's RPC
 //   a reload reconnects the session without a prompt
@@ -41,6 +41,7 @@ import { fileURLToPath } from 'node:url'
 import { SignClient } from '@walletconnect/sign-client'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles, signInByEmail } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -177,6 +178,7 @@ const errors = []
 const requests = []
 async function open(opts, setup) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, ...opts })
+  await mockAccountService(context)
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(base).origin })
   await setup?.(context)
   const page = await context.newPage()
@@ -218,26 +220,26 @@ try {
     uri.startsWith('wc:') && qr.w >= 200 && qr.w === qr.h && qr.path > 1000, JSON.stringify({ uri: uri.slice(0, 20), qr }))
 
   await wc.pair({ uri })
-  await page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 120_000 })
+  await page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 120_000 })
   check('the app gives the wallet no link back (it would open a new tab, away from the user’s)',
     proposers.length === 1 && !proposers[0].redirect, JSON.stringify(proposers[0].redirect ?? null))
-  // the drive's setup: recovery + share key, the wallet link, the first deposit
+  // the drive's setup: recovery + share key, the wallet link
   holdNext = 3000
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   const bar = await page.locator('.wc-approve').textContent({ timeout: 10_000 }).catch(() => null)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
   check('the wallet approves; the dialog closes and the drive is created',
     (await page.locator('.wc-dialog').count()) === 0 && (await page.locator('.address').getAttribute('title')) === wallet.address)
-  check('drive setup over WalletConnect: 3 signatures, 1 transaction (the deposit)',
-    prompts.sign === 3 && prompts.tx === 1, JSON.stringify(prompts))
+  check('drive setup over WalletConnect: 3 signatures, no transaction',
+    prompts.sign === 3 && prompts.tx === 0, JSON.stringify(prompts))
   check('while the wallet has a request: "Approve on your phone, in Test Wallet", no app link on a desktop',
     bar === 'Approve on your phone, in Test Wallet.' && (await page.locator('.wc-approve').count()) === 0, JSON.stringify(bar))
 
   const NAME = `wc-${Date.now()}.txt`
   await page.setInputFiles('.dropzone input[type=file]', [{ name: NAME, mimeType: 'text/plain', buffer: Buffer.from('sent through WalletConnect') }])
   await page.locator('table .fname-btn', { hasText: NAME }).waitFor({ timeout: 10 * 60_000 })
-  check('an upload needs nothing from the wallet', prompts.tx === 1 && prompts.sign === 3, JSON.stringify(prompts))
+  check('an upload needs nothing from the wallet', prompts.tx === 0 && prompts.sign === 3, JSON.stringify(prompts))
 
   const wcHosts = [...new Set(requests.filter((u) => /walletconnect\.(org|com)|reown\.com/.test(u)).map((u) => new URL(u).host))]
   check('WalletConnect traffic is the relay only: no analytics (pulse), no reads through its RPC',
@@ -255,6 +257,7 @@ try {
   // ── the same account in a browser wallet: the same drive ──
   {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+    await mockAccountService(context)
     const p2 = await context.newPage()
     p2.on('pageerror', (e) => errors.push(`extension pageerror: ${e.message}`))
     await p2.exposeFunction('__eth', async (method, params) => {
@@ -293,6 +296,7 @@ try {
     check('with an extension, the picker lists it first and WalletConnect after it',
       names.length === 2 && names[1].startsWith('WalletConnect'), JSON.stringify(names))
     await p2.locator('.wallet-picker .wallet-option').first().click()
+    await signInByEmail(p2)
     await p2.getByRole('button', { name: 'Restore my drive' }).click({ timeout: 5 * 60_000 })
     await p2.locator('table .fname-btn', { hasText: NAME }).waitFor({ timeout: 5 * 60_000 })
     check('the same account in a browser wallet restores the same drive (same signatures)', true)
@@ -359,6 +363,7 @@ try {
   otherChainFirst = true
   const switches = prompts.other.filter((m) => m === 'wallet_switchEthereumChain').length
   await wc.pair({ uri: puri2 })
+  await signInByEmail(page)
   const restore = page.getByRole('button', { name: 'Restore my drive' })
   await restore.waitFor({ timeout: 5 * 60_000 })
   holdNext = 3000 // the restore's signature, not the chain switch before it
@@ -451,10 +456,11 @@ try {
     // stop paying for the test drive
     const account = deriveStorageKey(hexToBytes(masterKeyHex))
     const relayer = new RelayerClient(V2_TESTNET)
-    const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+    const files = await runFiles(relayer, account)
     for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
     step(`deleted the drive's ${files.length} files`)
   }
+  await revokeTestKeys()
   await refund(wallet, funder.address)
 }
 const passed = results.filter((r) => r.ok).length
