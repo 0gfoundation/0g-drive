@@ -113,6 +113,19 @@ function cardLength(prefix: Uint8Array): number | null {
   return n <= MAX_CARD_BYTES ? n : null
 }
 
+/** Not served: a file the listing still shows a moment after its delete. */
+const isGone = (e: unknown) => e instanceof RelayerError && e.status === 404
+
+/** A listed file's first `n` bytes, or null when it's gone (deleted, the listing not caught up). */
+async function headListed(relayer: RelayerClient, hash: string, n: number): Promise<Uint8Array | null> {
+  try {
+    return await relayer.head(hash, n)
+  } catch (e) {
+    if (isGone(e)) return null
+    throw e
+  }
+}
+
 function parseCard(bytes: Uint8Array): unknown {
   if (bytes.length === 0) return null
   try {
@@ -145,10 +158,17 @@ export async function readAccountCard(
     for (let i = 0; i < files.length; ) {
       const batch = files.slice(i, i + (before === undefined && i === 0 ? 1 : CARD_LOOKAHEAD))
       i += batch.length
-      const lengths = await Promise.all(batch.map(async (f) => cardLength(await relayer.head(strip0x(f.dataHash), PREFIX_BYTES))))
+      const lengths = await Promise.all(
+        batch.map(async (f) => {
+          const prefix = await headListed(relayer, strip0x(f.dataHash), PREFIX_BYTES)
+          return prefix && cardLength(prefix)
+        })
+      )
       for (let at = 0; at < batch.length; at++) {
         if (lengths[at] === null) continue
-        const card = parseCard((await relayer.head(strip0x(batch[at].dataHash), PREFIX_BYTES + lengths[at]!)).subarray(PREFIX_BYTES))
+        const head = await headListed(relayer, strip0x(batch[at].dataHash), PREFIX_BYTES + lengths[at]!)
+        if (!head) continue
+        const card = parseCard(head.subarray(PREFIX_BYTES))
         if (!accept || (await accept(card))) return card
         newest ??= card
       }
@@ -280,7 +300,8 @@ export class V2Backend implements DriveBackend {
         const hash = strip0x(f.dataHash)
         if (this.current?.hash === hash) return this.current
         if (this.notRoots.has(hash)) continue
-        if (f.fileSize > PREFIX_BYTES && cardLength(await this.relayer.head(hash, PREFIX_BYTES)) !== null) {
+        const prefix = f.fileSize > PREFIX_BYTES ? await headListed(this.relayer, hash, PREFIX_BYTES) : null
+        if (prefix && cardLength(prefix) !== null) {
           const found = await this.readRoot(hash, f.fileSize)
           if (found) return { ...found, hash }
         }
@@ -297,7 +318,13 @@ export class V2Backend implements DriveBackend {
    * files, each found by the storage key its card names.
    */
   private async readRoot(hash: string, size: number): Promise<{ root: Root; card: unknown } | null> {
-    const { blob } = await this.relayer.download(hash, { size })
+    // deleted since it was listed (an older root, retired by a newer change): not this one
+    const got = await this.relayer.download(hash, { size }).catch((e) => {
+      if (isGone(e)) return null
+      throw e
+    })
+    if (!got) return null
+    const { blob } = got
     const bytes = new Uint8Array(await blob.arrayBuffer())
     const n = cardLength(bytes)!
     const card = parseCard(bytes.subarray(PREFIX_BYTES, PREFIX_BYTES + n))
