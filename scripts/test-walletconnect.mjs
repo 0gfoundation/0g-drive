@@ -1,6 +1,6 @@
 // WalletConnect, end to end (headless Chromium, no wallet in the browser,
 // and a scripted wallet in Node that pairs through WalletConnect's real
-// relay, as a phone wallet would). A FRESH funded wallet; spends a little:
+// relay, as a phone wallet would). A FRESH wallet, never funded:
 //   desktop: "Get started with a phone wallet" → QR code; the wallet pairs
 //   with the code's link; creating the drive (3 signatures) is approved in
 //   the wallet, with an "approve on your phone"
@@ -28,7 +28,7 @@
 //   new connection" clears the saved data and pairs from scratch
 //
 //   node scripts/test-walletconnect.mjs [http://localhost:5173]
-// The drive's files are deleted at the end and the wallet refunded.
+// The drive's files are deleted at the end.
 // The page must be built with VITE_WALLETCONNECT_PROJECT_ID; the scripted
 // wallet uses the same project ID (WALLETCONNECT_PROJECT_ID, else
 // web/.env.local).
@@ -40,12 +40,10 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SignClient } from '@walletconnect/sign-client'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
-import { refund } from './lib/refund.mjs'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles, signInByEmail } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const projectId =
   process.env.WALLETCONNECT_PROJECT_ID ??
   (() => {
@@ -69,9 +67,7 @@ const check = (name, ok, detail = '') => {
 }
 
 const wallet = ethers.Wallet.createRandom().connect(provider)
-const funder = new ethers.Wallet(funderKey, provider)
-await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther('1') })).wait()
-step(`fresh wallet ${wallet.address} funded with 1 0G`)
+step(`fresh wallet ${wallet.address}`)
 
 // ── the scripted phone wallet ──
 const WALLET_LINK = 'https://wallet.example/app'
@@ -461,7 +457,6 @@ try {
     step(`deleted the drive's ${files.length} files`)
   }
   await revokeTestKeys()
-  await refund(wallet, funder.address)
 }
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)

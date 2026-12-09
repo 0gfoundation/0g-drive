@@ -1,34 +1,29 @@
 // Grid thumbnail timing: uploads N phone-sized photos (~5.5 MB each) to a
-// V2 drive on a FRESH funded wallet, reloads, and reports how many grid
+// V2 drive on a FRESH wallet, reloads, and reports how many grid
 // tiles have their sharp preview; then reloads again and checks they come
 // back from this device with no downloads (no photo fetched from the
-// relayer). The drive's files are deleted and the wallet refunded at the
+// relayer). The drive's files are deleted at the
 // end.   N=8 node scripts/test-grid-thumbs.mjs
 import { chromium } from 'playwright'
 import { answerAsks } from './lib/ask.mjs'
 import { connectExtension } from './lib/connect.mjs'
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { refund } from './lib/refund.mjs'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const network = getNetworkConfig('testnet', 'turbo')
 const provider = new ethers.JsonRpcProvider(network.rpcUrl)
 const t0 = Date.now()
 const el = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`
 const step = (m) => console.log(`${el()} ${m}`)
 
-// ── fresh funded wallet ──
+// ── fresh wallet ──
 const wallet = ethers.Wallet.createRandom().connect(provider)
-const funder = new ethers.Wallet(funderKey, provider)
-await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther('2') })).wait()
-step(`fresh wallet ${wallet.address} funded with 2 0G`)
+step(`fresh wallet ${wallet.address}`)
 
 // ── injected wallet ──
 const prompts = { tx: 0, sign: 0 }
@@ -201,5 +196,4 @@ try {
   await browser.close()
   await deleteDriveFiles(masterKeyHex)
   await revokeTestKeys()
-  await refund(wallet, funder.address)
 }

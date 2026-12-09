@@ -1,6 +1,6 @@
 // The help assistant in the browser (headless Chromium; drive dev server on
 // :5173 and assistant on :3000, or a deployed drive URL), with an injected
-// wallet backed by a FRESH key funded from .env's test wallet, and the real
+// wallet backed by a FRESH key, and the real
 // 0G Router using ZG_ROUTER_API_KEY from .env (5 real questions, ~0.5 0G):
 //   isolation: the assistant frame can't read the drive's storage or DOM,
 //              and its CSP blocks other hosts
@@ -18,13 +18,11 @@ import { readFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
-import { refund } from './lib/refund.mjs'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const env = readFileSync(resolve(root, '.env'), 'utf8')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(env)[1]
 const routerKey = /^ZG_ROUTER_API_KEY=(\S+)\s*$/m.exec(env)?.[1]
 if (!routerKey) throw new Error('ZG_ROUTER_API_KEY missing from .env')
 const network = getNetworkConfig('testnet', 'turbo')
@@ -39,11 +37,8 @@ const check = (name, ok, detail = '') => {
   console.log(`${el()} ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
-const funder = new ethers.Wallet(funderKey, provider)
 const wallet = ethers.Wallet.createRandom().connect(provider)
-// the drive sends no transaction now; what's left is refunded at the end
-await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther(process.env.V2_FUNDING ?? '2') })).wait()
-step(`wallet ${wallet.address} funded`)
+step(`wallet ${wallet.address}`)
 
 const browser = await chromium.launch()
 const errors = []
@@ -344,5 +339,4 @@ try {
   process.exitCode = pass === results.length && errors.length === 0 ? 0 : 1
   await browser.close()
   await revokeTestKeys()
-  await refund(wallet, funder.address)
 }

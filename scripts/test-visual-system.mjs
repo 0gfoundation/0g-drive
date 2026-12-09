@@ -1,7 +1,6 @@
 // The visual system (D32), in the browser (headless Chromium + dev server),
-// with an injected wallet backed by a FRESH key funded from .env's test
-// wallet (the drive in the test account, 3 small uploads; files
-// deleted and wallet refunded at the end). Checks: style.css uses only the
+// with an injected wallet backed by a FRESH key (the drive in the test account, 3 small uploads; files
+// deleted at the end). Checks: style.css uses only the
 // system's sizes, weights and radii, and spacing on the 4 px grid; on the
 // page — drive (list and grid, a selection), trash, a dialog, a toast, and
 // at 390 px — every text is one of the 6 sizes and 3 weights, every corner
@@ -21,12 +20,10 @@ import { readFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
-import { refund } from './lib/refund.mjs'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const network = getNetworkConfig('testnet', 'turbo')
 const provider = new ethers.JsonRpcProvider(network.rpcUrl)
 const t0 = Date.now()
@@ -40,9 +37,7 @@ const check = (name, ok, detail = '') => {
 }
 
 const wallet = ethers.Wallet.createRandom().connect(provider)
-const funder = new ethers.Wallet(funderKey, provider)
-await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther('1') })).wait()
-step(`fresh wallet ${wallet.address} funded`)
+step(`fresh wallet ${wallet.address}`)
 
 const browser = await chromium.launch()
 
@@ -352,5 +347,4 @@ if (errors.length) console.log(errors.join('\n'))
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)
 await revokeTestKeys()
-await refund(wallet, funder.address)
 process.exit(passed === results.length && errors.length === 0 ? 0 : 1)

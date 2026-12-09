@@ -1,7 +1,7 @@
 // Dialogs don't close when a drag ends outside them, in the browser (headless
 // Chromium + dev server), with an injected wallet backed by a FRESH key
-// funded from .env's test wallet (the drive in the test account, one
-// small upload; files deleted and wallet refunded at the end).
+// (the drive in the test account, one
+// small upload; files deleted at the end).
 // Reported by the user: selecting the typed password with the mouse and
 // letting go outside the box closed the password dialog. For the password
 // and rename dialogs: a drag from inside a field to the backdrop, and one
@@ -12,16 +12,10 @@
 import { chromium } from 'playwright'
 import { connectExtension } from './lib/connect.mjs'
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
-import { refund } from './lib/refund.mjs'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const network = getNetworkConfig('testnet', 'turbo')
 const provider = new ethers.JsonRpcProvider(network.rpcUrl)
 const t0 = Date.now()
@@ -35,9 +29,7 @@ const check = (name, ok, detail = '') => {
 }
 
 const wallet = ethers.Wallet.createRandom().connect(provider)
-const funder = new ethers.Wallet(funderKey, provider)
-await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther('1') })).wait()
-step(`fresh wallet ${wallet.address} funded`)
+step(`fresh wallet ${wallet.address}`)
 
 const browser = await chromium.launch()
 
@@ -164,5 +156,4 @@ if (errors.length) console.log(errors.join('\n'))
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)
 await revokeTestKeys()
-await refund(wallet, funder.address)
 process.exit(passed === results.length && errors.length === 0 ? 0 : 1)

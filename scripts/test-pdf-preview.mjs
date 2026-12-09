@@ -5,25 +5,19 @@
 //     scrolling to the end draws page 12 and releases page 1; no sideways
 //     scroll; Download still gives the whole file; a broken PDF says so
 //   desktop: the browser's own viewer (a frame), as before
-// Makes a V2 drive on a FRESH key funded from .env's test wallet (the drive in
-// the test account); the drive's files are deleted and the wallet refunded
+// Makes a V2 drive on a FRESH key (the drive in
+// the test account); the drive's files are deleted
 // at the end. Usage: node scripts/test-pdf-preview.mjs [http://localhost:5173]
 import { chromium } from 'playwright'
 import { connectExtension } from './lib/connect.mjs'
 import { ethers } from 'ethers'
 import { readFileSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
-import { refund } from './lib/refund.mjs'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const network = getNetworkConfig('testnet', 'turbo')
 const provider = new ethers.JsonRpcProvider(network.rpcUrl)
-const funder = new ethers.Wallet(funderKey, provider)
 const t0 = Date.now()
 const at = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`
 let failed = 0
@@ -128,7 +122,6 @@ async function openPage(contextOpts, wallet) {
 }
 
 const wallet = ethers.Wallet.createRandom().connect(provider)
-await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther('1') })).wait()
 console.log(`${at()} fresh wallet ${wallet.address}`)
 
 let masterKeyHex = null
@@ -215,7 +208,6 @@ try {
   await browser.close()
   await deleteDriveFiles(masterKeyHex)
   await revokeTestKeys()
-  await refund(wallet, funder.address)
 }
 console.log(failed ? `${failed} FAILED` : 'PDF PREVIEW TEST PASSED ✓')
 process.exitCode = failed ? 1 : 0

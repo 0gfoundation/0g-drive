@@ -7,9 +7,9 @@
 //   reopening that drive with an empty model cache (desktop, and a phone
 //     with smart search turned on): the files download at open, and the
 //     first photo search builds CLIP's text half from the cache (timed)
-// Each part makes a V2 drive on a FRESH key funded from .env's test wallet
-// (the drive in the test account); the drives' files are deleted and the
-// wallets refunded at the end. Needs the model CDNs (or the app's /_models route).
+// Each part makes a V2 drive on a FRESH key, never funded: the wallet only
+// signs (the drive in the test account); the drives' files are deleted at
+// the end. Needs the model CDNs (or the app's /_models route).
 // Usage: node scripts/test-ai-loading.mjs [http://localhost:5173]
 import { chromium } from 'playwright'
 import { answerAsks } from './lib/ask.mjs'
@@ -20,15 +20,12 @@ import { execSync } from 'node:child_process'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
-import { refund } from './lib/refund.mjs'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const network = getNetworkConfig('testnet', 'turbo')
 const provider = new ethers.JsonRpcProvider(network.rpcUrl)
-const funder = new ethers.Wallet(funderKey, provider)
 const t0 = Date.now()
 const step = (m) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0)}s] ${m}`)
 const results = []
@@ -75,10 +72,9 @@ async function deleteDriveFiles(masterKeyHex) {
 /** the test drives' keys, for deleting their files at the end */
 const driveKeys = []
 
-/** A context with a fresh funded wallet injected, its drive created. */
+/** A context with a fresh wallet injected, its drive created. */
 async function openDrive(contextOpts) {
   const wallet = ethers.Wallet.createRandom().connect(provider)
-  await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther('1') })).wait()
   const s = await openPage(contextOpts, wallet)
   await s.page.goto(base)
   await connectExtension(s.page)
@@ -177,7 +173,6 @@ async function settle(s) {
 
 const aiToggle = (page) => page.locator('[data-guide="on-device-ai"] input[type=checkbox]')
 const aiNote = (page) => page.locator('[data-guide="on-device-ai"] .sec-item.muted').textContent()
-const wallets = []
 
 try {
   // ── phone: off at first, and turning it on asks
@@ -187,7 +182,6 @@ try {
     hasTouch: true,
     deviceScaleFactor: 3,
   })
-  wallets.push(phone.wallet)
   step('phone: drive open')
   await phone.page.waitForTimeout(15_000)
   await phone.page.locator('.nav-toggle').click()
@@ -209,7 +203,6 @@ try {
 
   // ── desktop: the text model now, the photo models on the first photo
   const desk = await openDrive({ viewport: { width: 1280, height: 900 } })
-  wallets.push(desk.wallet)
   step('desktop: drive open; waiting for the text model, then the photo files')
   const peakDesk = await settle(desk)
   check('desktop: drive open loads the text model (the trimmed one, from 0G) and downloads the photo model files',
@@ -274,7 +267,6 @@ try {
   await browser.close()
   for (const k of driveKeys) await deleteDriveFiles(k)
   await revokeTestKeys()
-  for (const w of wallets) await refund(w, funder.address)
 }
 
 const passed = results.filter((r) => r.ok).length

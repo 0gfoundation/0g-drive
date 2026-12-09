@@ -1,36 +1,31 @@
-// Encrypted on-device file cache: upload a PNG to a FRESH funded wallet,
+// Encrypted on-device file cache: upload a PNG to a FRESH wallet,
 // preview it after a reload (downloads it from the V2 relayer), reload and
 // preview again (must be 0 downloads of it), and check the saved copy is
 // ciphertext, not PNG. While the upload runs, where it is is logged each
 // minute; a failed one stops the test at once, with the queue, activity,
 // the relayer's upload calls and failed requests. The drive's files are
-// deleted and the wallet refunded at the end.
+// deleted at the end.
 //   node scripts/test-file-cache.mjs
 import { chromium } from 'playwright'
 import { answerAsks } from './lib/ask.mjs'
 import { connectExtension } from './lib/connect.mjs'
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
-import { refund } from './lib/refund.mjs'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const network = getNetworkConfig('testnet', 'turbo')
 const provider = new ethers.JsonRpcProvider(network.rpcUrl)
 const t0 = Date.now()
 const el = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`
 const step = (m) => console.log(`${el()} ${m}`)
 
-// ── fresh funded wallet ──
+// ── fresh wallet ──
 const wallet = ethers.Wallet.createRandom().connect(provider)
-const funder = new ethers.Wallet(funderKey, provider)
-await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther('2') })).wait()
-step(`fresh wallet ${wallet.address} funded with 2 0G`)
+step(`fresh wallet ${wallet.address}`)
 
 // ── injected wallet ──
 const prompts = { tx: 0, sign: 0 }
@@ -236,5 +231,4 @@ try {
   await deleteDriveFiles()
   await browser.close()
   await revokeTestKeys()
-  await refund(wallet, funder.address)
 }

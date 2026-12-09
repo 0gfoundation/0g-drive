@@ -1,5 +1,5 @@
 // Recovery password, in the browser (headless Chromium + dev server), with
-// an injected wallet backed by a FRESH key funded from .env's test wallet,
+// an injected wallet backed by a FRESH key,
 // on 0G Storage V2:
 //   create drive (recovery included) + upload a file
 //   set the password (dialog: mismatch / too short rejected; no wallet
@@ -9,22 +9,17 @@
 //   no upload / new-folder / trash controls, and no thumbnails saved on
 //   that device (the owner's browser does save them)
 //   an address without a drive gets a clear error
-// The drive's files are deleted at the end and the wallet refunded.
+// The drive's files are deleted at the end.
 //
 //   node scripts/test-password-recovery.mjs [http://localhost:5173]
 import { chromium } from 'playwright'
 import { connectExtension } from './lib/connect.mjs'
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
-import { refund } from './lib/refund.mjs'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles, signInByEmail } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const network = getNetworkConfig('testnet', 'turbo')
 const provider = new ethers.JsonRpcProvider(network.rpcUrl)
 const t0 = Date.now()
@@ -38,9 +33,7 @@ const check = (name, ok, detail = '') => {
 }
 
 const wallet = ethers.Wallet.createRandom().connect(provider)
-const funder = new ethers.Wallet(funderKey, provider)
-await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther('1') })).wait()
-step(`fresh wallet ${wallet.address} funded`)
+step(`fresh wallet ${wallet.address}`)
 
 const browser = await chromium.launch()
 const errors = []
@@ -287,5 +280,4 @@ try {
     step(`deleted the drive's ${files.length} files`)
   }
   await revokeTestKeys()
-  await refund(wallet, funder.address)
 }
