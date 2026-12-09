@@ -455,6 +455,15 @@ a:hover {
   gap: 8px;
   min-width: 0;
 }
+/* the account's balance, signed in (D53) */
+.funds-balance {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
 .funds-id code {
   font-family: var(--mono);
   font-size: var(--fs-xs);

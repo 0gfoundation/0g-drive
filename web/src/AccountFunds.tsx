@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AccountServiceError } from '@0gdrive/core'
 import { Icon } from './icons'
 import { StorageSignInForm } from './StorageSignIn'
-import { startTopUp, topUpPaid, type StorageSignIn } from './v2drive'
+import { accountBalance, balanceWords, startTopUp, topUpPaid, type StorageSignIn } from './v2drive'
 
 /** what a top-up may be, in dollars (0G Pay's bounds) */
 const MIN_USD = 0.5
@@ -11,6 +11,9 @@ const MAX_USD = 10_000
 const POLL_MS = 3000
 /** how long the drive waits on one top-up before it stops asking */
 const WAIT_MS = 30 * 60_000
+/** a balance Pay hasn't been read for yet: asked again this often, this many times */
+const BALANCE_RETRY_MS = 3000
+const BALANCE_TRIES = 5
 
 /** The typed amount in whole cents, or why it can't be paid. */
 export function parseAmount(text: string): number | string {
@@ -42,7 +45,8 @@ type Step = { kind: 'idle' } | { kind: 'opening' } | { kind: 'waiting'; id: stri
  * top-up. Add funds opens 0G Pay's Stripe checkout in a new tab; this tab
  * reads the top-up until it's paid, then calls onPaid until the account
  * serves again (`funded`). A top-up needs an email sign-in to this account:
- * without one, it asks for one first.
+ * without one, it asks for one first. Signed in, it shows the account's
+ * balance (D53), read again once a top-up is paid.
  */
 export function AccountFunds({
   accountId,
@@ -68,6 +72,34 @@ export function AccountFunds({
   const onPaidRef = useRef(onPaid)
   onPaidRef.current = onPaid
   const parsed = parseAmount(amount)
+  /** the balance in words; null: reading; undefined: not shown (not signed in, or it couldn't be read) */
+  const paid = step.kind === 'paid'
+  const [balance, setBalance] = useState<{ amount: string; detail: string | null } | null | undefined>(undefined)
+
+  // signed in: the balance, asked again while Pay hasn't been read, and once a top-up is paid
+  useEffect(() => {
+    if (!signIn) return setBalance(undefined)
+    let stop = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const read = async (tries: number) => {
+      setBalance((b) => b ?? null)
+      try {
+        const words = balanceWords(await accountBalance(signIn))
+        if (stop) return
+        if (words || tries <= 1) return setBalance(words ?? undefined)
+        timer = setTimeout(() => void read(tries - 1), BALANCE_RETRY_MS)
+      } catch (err) {
+        if (stop) return
+        if (err instanceof AccountServiceError && err.status === 401) onSignedIn(null)
+        setBalance(undefined)
+      }
+    }
+    void read(BALANCE_TRIES)
+    return () => {
+      stop = true
+      clearTimeout(timer)
+    }
+  }, [signIn, funded, paid, onSignedIn])
 
   // waiting: read the top-up until paid; paid: read the account until it serves
   useEffect(() => {
@@ -157,6 +189,19 @@ export function AccountFunds({
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
+      {balance !== undefined && (
+        <div className="funds-balance" role="status">
+          <span className="muted">Balance</span>
+          {balance ? (
+            <span>
+              <strong>{balance.amount}</strong>
+              {balance.detail && <span className="muted"> · {balance.detail}</span>}
+            </span>
+          ) : (
+            <span className="muted">reading…</span>
+          )}
+        </div>
+      )}
       {step.kind === 'waiting' ? (
         <div className="funds-wait" role="status">
           <strong>Waiting for your payment…</strong> Pay on Stripe’s page in the new tab. When you’re done
@@ -182,7 +227,7 @@ export function AccountFunds({
         </div>
       ) : !signIn ? (
         <div>
-          <p className="muted">To add funds by card, sign in with your account’s email.</p>
+          <p className="muted">To see your balance or add funds by card, sign in with your account’s email.</p>
           {signInForm}
         </div>
       ) : (

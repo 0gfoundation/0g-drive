@@ -15,6 +15,9 @@
 //   email's account;
 // - 390 px: the panel and the dialog (a bottom sheet) fit, no sideways
 //   scroll, buttons at least 44 px tall;
+// - signed in, the balance (D53): "reading…" while Pay hasn't answered, then
+//   the amount, what's owed, how long it lasts; read again once paid; not
+//   shown without a sign-in;
 // - the drive's account stopped (D51): a banner over the drive says why,
 //   its Add funds opens the dialog, an upload is stopped before sending and
 //   points at it; × hides it, it goes once the account serves and comes back
@@ -41,7 +44,7 @@ const check = (name, ok, detail = '') => {
   console.log(`${el()} ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
-// ── the relay: a top-up and its status pass (the service answers 401 without a session); the rest is refused here
+// ── the relay: a top-up, its status and the balance pass (the service answers 401 without a session); the rest is refused here
 {
   const post = (body) => fetch(`${base}/_account/v1/accounts/acct-x/topups`, { method: 'POST', headers: { 'content-type': 'application/json' }, body })
   const got = {
@@ -54,8 +57,8 @@ const check = (name, ok, detail = '') => {
     balance: (await fetch(`${base}/_account/v1/accounts/acct-x/balance`)).status,
   }
   check(
-    'relay: a top-up and its status reach the service; another body, another id, the history and the balance don’t',
-    got.topup === 401 && got.status === 401 && got.extra === 403 && got.zero === 403 && got.otherId === 404 && got.history === 404 && got.balance === 404,
+    'relay: a top-up, its status and the balance reach the service; another body, another id and the history don’t',
+    got.topup === 401 && got.status === 401 && got.balance === 401 && got.extra === 403 && got.zero === 403 && got.otherId === 404 && got.history === 404,
     JSON.stringify(got)
   )
 }
@@ -72,6 +75,7 @@ const STRIPE = 'https://checkout.stripe.test/c/pay/cs_test_fake1'
 const topups = []
 let looks = 0
 let paid = false
+let balanceReads = 0
 /** the account stands stopped until "paid" (then the relayer answers: the test account serves) */
 let unfunded = true
 /** why it stands stopped */
@@ -88,6 +92,13 @@ await context.route('**/_account/**', async (route) => {
   if (req.method() === 'POST' && /\/topups$/.test(path)) {
     topups.push({ path, body: JSON.parse(req.postData()), idem: req.headers()['idempotency-key'] })
     return json(route, 201, { id: 'cs_test_fake1', url: STRIPE })
+  }
+  if (req.method() === 'GET' && /\/balance$/.test(path)) {
+    // the first read: Pay not read yet (zeros, read_at 0); then owing, until paid; then funded for 3 weeks
+    balanceReads++
+    const read_at = balanceReads === 1 ? 0 : Math.floor(Date.now() / 1000)
+    const money = balanceReads === 1 ? { live_micros: 0, debt_micros: 0 } : paid ? { live_micros: 6_000_000, debt_micros: 0, runway_secs: 21 * 86400 } : { live_micros: 0, debt_micros: 1_250_000, runway_secs: 0 }
+    return json(route, 200, { balances: [{ product: 'storage', spendable_micros: money.live_micros, recurring_micros: 285_714, ...money, read_at }] })
   }
   if (req.method() === 'GET' && /\/topups\/cs_test_fake1$/.test(path)) {
     looks++
@@ -183,6 +194,12 @@ try {
   }
   check('an unfunded account: says so, shows its id to copy, and holds back Create', shown.text && shown.id === accountId && shown.copy && shown.createDisabled, JSON.stringify({ ...shown, id: shown.id === accountId }))
 
+  // the balance, signed in: reading (Pay not read yet), then what's owed
+  const bal = panel.locator('.funds-balance')
+  const owing = await bal.getByText('owes $1.25').waitFor({ timeout: 30_000 }).then(() => true, () => false)
+  check('signed in: the balance shows, asked again while Pay hadn’t answered: $0.00, owes $1.25', owing && /\$0\.00/.test(await bal.textContent()) && balanceReads >= 2,
+    JSON.stringify({ text: await bal.textContent().catch(() => null), reads: balanceReads }))
+
   // the amount is checked
   const amount = page.getByRole('textbox', { name: 'Amount in US dollars' })
   const payBtn = page.getByRole('button', { name: 'Add funds by card' })
@@ -233,12 +250,15 @@ try {
   await fundsRow.getByRole('button', { name: 'Add funds' }).click()
   const dialog = page.getByRole('dialog', { name: 'Add funds' })
   await dialog.waitFor()
+  await dialog.locator('.funds-balance', { hasText: '$6.00' }).waitFor({ timeout: 15_000 }).catch(() => undefined)
   const d1 = {
     active: /is active/.test(await dialog.textContent()),
     id: (await dialog.locator('.funds-id code').textContent()) === accountId,
     form: await dialog.getByRole('button', { name: 'Add funds by card' }).isVisible(),
+    balance: await dialog.locator('.funds-balance').textContent().catch(() => null),
   }
-  check('sidebar: Add funds opens a dialog: the account active, its id, the card form (still signed in)', d1.active && d1.id && d1.form, JSON.stringify(d1))
+  check('sidebar: Add funds opens a dialog: the account active, its id, the card form, the balance read again once paid (still signed in)',
+    d1.active && d1.id && d1.form && /\$6\.00/.test(d1.balance ?? '') && /lasts about 3 weeks/.test(d1.balance ?? ''), JSON.stringify(d1))
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(300)
@@ -254,7 +274,7 @@ try {
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 3 * 60_000 })
   await page.locator('.sec-row[data-row="funds"]').getByRole('button', { name: 'Add funds' }).click()
   await dialog.waitFor()
-  const asks = await dialog.getByRole('textbox', { name: 'Email address' }).isVisible()
+  const asks = (await dialog.getByRole('textbox', { name: 'Email address' }).isVisible()) && !(await dialog.locator('.funds-balance').count()) && /To see your balance/.test(await dialog.textContent())
   otherAccount = true
   await dialog.getByRole('textbox', { name: 'Email address' }).fill('someone@0gdrive.test')
   await dialog.getByRole('button', { name: 'Email me a code' }).click()

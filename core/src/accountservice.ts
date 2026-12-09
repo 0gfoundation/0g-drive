@@ -11,7 +11,8 @@
  * the drive's own relay (web/api/account.ts); Node calls it directly.
  * An account's owner adds funds by card here: the service opens 0G Pay's
  * Stripe checkout for the account, and Pay credits it once Stripe confirms
- * the payment. See docs/decisions.md D48, D50.
+ * the payment, and reads the account's balance. See docs/decisions.md D48,
+ * D50, D53.
  */
 
 /** A refusal: `{"error": {"code", "message"}}` and its status. */
@@ -64,6 +65,24 @@ export interface ServiceKey {
 export interface TopUp {
   id: string
   url: string
+}
+
+/**
+ * An account's money for one product, as last read from 0G Pay (micro-USD,
+ * unix seconds). `readAt` 0: not read yet (Pay slow or the account new),
+ * so the amounts are no answer yet, not $0.
+ */
+export interface Balance {
+  product: string
+  spendable_micros: number
+  debt_micros: number
+  /** spendable, less what is owed but not charged yet: what the drive shows */
+  live_micros: number
+  /** what keeping the stored data costs a day */
+  recurring_micros: number
+  /** how long the live balance lasts at that cost; absent while nothing recurs and it is positive */
+  runway_secs?: number
+  read_at: number
 }
 
 /** What signs a key's registration (EIP-191): an ethers Wallet. */
@@ -160,6 +179,12 @@ export class AccountService {
    */
   startTopUp(account: string, amountMicros: number, idempotencyKey: string): Promise<TopUp> {
     return this.call('POST', `/v1/accounts/${encodeURIComponent(account)}/topups`, { amount_micros: amountMicros }, { 'idempotency-key': idempotencyKey })
+  }
+
+  /** The account's balance for `product`, or null when Pay reports none for it (nothing used yet). */
+  async balance(account: string, product = 'storage'): Promise<Balance | null> {
+    const { balances } = await this.call<{ balances: Balance[] }>('GET', `/v1/accounts/${encodeURIComponent(account)}/balance`)
+    return balances.find((b) => b.product === product) ?? null
   }
 
   /** Whether a top-up was paid, and what it credited (micro-USD). */
