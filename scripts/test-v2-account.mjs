@@ -5,8 +5,9 @@
 // from an email sign-in) and unlocking it by signature or password, another
 // wallet told the account holds someone else's drive, a password change, an
 // impostor card in the account, the drive found from its key alone, the
-// card found under 510 newer files, a shared file read with no account, and
-// a purged file deleted. The run's files are deleted and its keys revoked
+// card found under 510 newer files, a file still listed after its delete
+// (the relayer serves it no more) skipped, a shared file read with no
+// account, and a purged file deleted. The run's files are deleted and its keys revoked
 // at the end. Keys are registered in the test account (scripts/v2-account.mjs).
 // Usage: npm run test:v2-account
 import { ethers } from 'ethers'
@@ -102,6 +103,23 @@ try {
   check('upload on the restored drive', up.recordsStored)
   const afterChanges = await findDriveIn(V2_TESTNET, new RelayerClient(V2_TESTNET), finder, user.address)
   check('the card rides along with later changes', afterChanges?.card.shareKey === shareKey.pubKey && afterChanges.card.binding === binding)
+
+  // ── a file the listing still shows a moment after its delete (the relayer answers 404): skipped ──
+  class LaggingList extends RelayerClient {
+    async list(signer, opts) {
+      const page = await super.list(signer, opts)
+      if (opts?.before) return page
+      // first, as the newest: a file of root size the relayer doesn't serve
+      const gone = { dataHash: '0x' + ethers.hexlify(crypto.getRandomValues(new Uint8Array(32))).slice(2), fileSize: 829, availableAt: Math.floor(Date.now() / 1000) }
+      return { ...page, files: [gone, ...page.files] }
+    }
+  }
+  const viaLag = await findDriveIn(V2_TESTNET, new LaggingList(V2_TESTNET), finder, user.address).catch((e) => e)
+  const lagStore = new DriveStore(new V2Backend(new LaggingList(V2_TESTNET), restored, bySig))
+  const lagDrive = await lagStore.loadDrive().catch((e) => e)
+  check('a listed file the relayer no longer serves is skipped: the card and the root are still found',
+    viaLag?.account === account.address.toLowerCase() && Array.isArray(lagDrive?.paths) && lagDrive.paths.includes('Docs'),
+    JSON.stringify({ card: viaLag?.account ?? viaLag?.message, paths: lagDrive?.paths ?? lagDrive?.message }))
 
   // ── a share link: the data hash and the file key, no account ──
   const ref = up.files[0].ref
