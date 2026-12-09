@@ -1,29 +1,22 @@
 // Password-only setup (D19), in headless Chromium with an injected wallet
 // whose signatures change from one signing to the next (a valid signature
-// by the address, with a random nonce; a fresh key funded from .env's test
-// wallet for gas): setup stops at the signature check and offers a
+// by the address, with a random nonce; a fresh key for gas): setup stops at the signature check and offers a
 // recovery password; the drive is then created with 1 more signature; the card has the password wrap only and no share key; the
 // key file is offered at once; an upload; a second device sees a
 // password-only restore (no signature restore) and restores with no
 // signature; a wrong password is refused. Every file of the drive is
-// deleted at the end and the wallet refunded.
+// deleted at the end.
 //
 //   node scripts/test-password-only.mjs [http://localhost:5173]
 import { chromium } from 'playwright'
 import { answerAsks } from './lib/ask.mjs'
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { secp256k1 } from '@noble/curves/secp256k1'
 import { connectExtension } from './lib/connect.mjs'
-import { refund } from './lib/refund.mjs'
 import { RelayerClient, V2_TESTNET, deriveStorageKey, findDriveByKey, hexToBytes } from '../core/dist/index.js'
 import { createDrive, mockAccountService, revokeTestKeys, signInByEmail, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const provider = new ethers.JsonRpcProvider(V2_TESTNET.rpc)
 const t0 = Date.now()
 const el = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`
@@ -34,11 +27,8 @@ const check = (name, ok, detail = '') => {
   console.log(`${el()} ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
-const FUNDING = ethers.parseEther(process.env.V2_FUNDING ?? '2')
 const wallet = ethers.Wallet.createRandom().connect(provider)
-const funder = new ethers.Wallet(funderKey, provider)
-await (await funder.sendTransaction({ to: wallet.address, value: FUNDING })).wait()
-step(`fresh wallet ${wallet.address} funded with ${ethers.formatEther(FUNDING)} 0G (gas)`)
+step(`fresh wallet ${wallet.address}`)
 
 const prompts = { tx: 0, sign: 0 }
 async function rpc(method, params) {
@@ -209,7 +199,6 @@ try {
   }
   await browser.close()
   await revokeTestKeys()
-  await refund(wallet, funder.address)
 }
 
 if (errors.length) console.log('page errors:\n  ' + errors.join('\n  '))

@@ -1,6 +1,5 @@
 // Full in-browser test of the app (headless Chromium + dev server), with an
-// injected EIP-1193 wallet backed by a FRESH key funded from .env's test
-// wallet (the drive in the test account). Exercises the real UI end to
+// injected EIP-1193 wallet backed by a FRESH key (the drive in the test account). Exercises the real UI end to
 // end on 0G Storage V2 and counts wallet prompts:
 //   create drive (sign-in, 3 signatures) → new folder → uploads (no
 //   prompt) → smart search (Chinese queries) → organize suggestion → move →
@@ -12,28 +11,22 @@ import { chromium } from 'playwright'
 import { answerAsks } from './lib/ask.mjs'
 import { connectExtension } from './lib/connect.mjs'
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
-import { refund } from './lib/refund.mjs'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const network = getNetworkConfig('testnet', 'turbo')
 const provider = new ethers.JsonRpcProvider(network.rpcUrl)
 const t0 = Date.now()
 const el = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`
 const step = (m) => console.log(`${el()} ${m}`)
 
-// ── fresh funded wallet ──
+// ── fresh wallet ──
 const wallet = ethers.Wallet.createRandom().connect(provider)
-const funder = new ethers.Wallet(funderKey, provider)
-const FUNDING = ethers.parseEther('2')
-await (await funder.sendTransaction({ to: wallet.address, value: FUNDING })).wait()
-step(`fresh wallet ${wallet.address} funded with 2 0G`)
+step(`fresh wallet ${wallet.address}`)
 
 // ── injected wallet ──
 const prompts = { tx: 0, sign: 0 }
@@ -281,8 +274,7 @@ try {
 } finally {
   const act = await page.$$eval('.activity li', (els) => els.map((e) => e.textContent).reverse()).catch(() => [])
   console.log('\nactivity log:\n  ' + act.join('\n  '))
-  const spent = ethers.formatEther(FUNDING - (await provider.getBalance(wallet.address)))
-  console.log(`\nwallet prompts: ${prompts.tx} transactions, ${prompts.sign} signatures; spent ${spent} 0G`)
+  console.log(`\nwallet prompts: ${prompts.tx} transactions, ${prompts.sign} signatures`)
   if (errors.length) console.log('page errors:\n  ' + errors.join('\n  '))
   const pass = results.filter((r) => r.ok).length
   console.log(`${pass}/${results.length} checks passed`)
@@ -290,5 +282,4 @@ try {
   await browser.close()
   await deleteDriveFiles(masterKeyHex)
   await revokeTestKeys()
-  await refund(wallet, funder.address)
 }

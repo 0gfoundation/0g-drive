@@ -5,25 +5,17 @@
 // keeps the opening as its excerpt (for results and searching an author's
 // name) and the text it was embedded from, without the authors.
 // In headless Chromium against the dev server or a deployment, on a drive
-// made with a FRESH key funded from .env's test wallet (refunded and its
-// files deleted at the end).
+// made with a FRESH key (its files deleted at the end).
 //   node scripts/test-reindex.mjs [http://localhost:5173]
 import { chromium } from 'playwright'
 import { connectExtension } from './lib/connect.mjs'
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes, DriveStore, V2Backend } from '../core/dist/index.js'
-import { refund } from './lib/refund.mjs'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const network = getNetworkConfig('testnet', 'turbo')
 const provider = new ethers.JsonRpcProvider(network.rpcUrl)
-const funder = new ethers.Wallet(funderKey, provider)
 const t0 = Date.now()
 const at = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`
 const step = (m) => console.log(`${at()} ${m}`)
@@ -34,8 +26,7 @@ const check = (name, ok, detail = '') => {
 }
 
 const wallet = ethers.Wallet.createRandom().connect(provider)
-await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther('1') })).wait()
-step(`fresh wallet ${wallet.address} funded`)
+step(`fresh wallet ${wallet.address}`)
 
 let txs = 0
 let signs = 0
@@ -184,7 +175,6 @@ try {
     step(`deleted the drive's ${files.length} files`)
   }
   await revokeTestKeys()
-  await refund(wallet, funder.address)
 }
 if (errors.length) console.log(errors.join('\n'))
 console.log(failed || errors.length ? `${failed} FAILED` : 'REINDEX TEST PASSED ✓')

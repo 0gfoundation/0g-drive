@@ -1,7 +1,7 @@
 // Categories in the browser (D35): headless Chromium + the dev server (or a
 // deployment), smart search on, with an injected wallet backed by a FRESH
-// key funded from .env's test wallet (the drive in the test account, 6
-// small uploads; files deleted and wallet refunded at the end). Checks:
+// key (the drive in the test account, 6
+// small uploads; files deleted at the end). Checks:
 // the Tags view (categories in the code) groups the files by topic (found by the on-device
 // model) and by type; a chip lists its files with their folder; files
 // selected in a folder go into a new category of the user's (Add to
@@ -24,16 +24,10 @@ import { chromium } from 'playwright'
 import { answerAsks } from './lib/ask.mjs'
 import { connectExtension } from './lib/connect.mjs'
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes, DriveStore, V2Backend } from '../core/dist/index.js'
-import { refund } from './lib/refund.mjs'
 import { createDrive, mockAccountService, revokeTestKeys, runFiles, signInByEmail } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const network = getNetworkConfig('testnet', 'turbo')
 const provider = new ethers.JsonRpcProvider(network.rpcUrl)
 const t0 = Date.now()
@@ -47,9 +41,7 @@ const check = (name, ok, detail = '') => {
 }
 
 const wallet = ethers.Wallet.createRandom().connect(provider)
-const funder = new ethers.Wallet(funderKey, provider)
-await (await funder.sendTransaction({ to: wallet.address, value: ethers.parseEther('1') })).wait()
-step(`fresh wallet ${wallet.address} funded`)
+step(`fresh wallet ${wallet.address}`)
 
 const browser = await chromium.launch()
 const prompts = { tx: 0, sign: 0 }
@@ -428,5 +420,4 @@ if (errors.length) console.log(errors.join('\n'))
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)
 await revokeTestKeys()
-await refund(wallet, funder.address)
 process.exit(passed === results.length && errors.length === 0 ? 0 : 1)
