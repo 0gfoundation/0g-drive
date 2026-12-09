@@ -582,3 +582,11 @@ Once a drive existed, a stopped account showed only in the sidebar's Storage sec
 - It doesn't say files stay readable: downloads need no account, but opening the drive lists its files with a signed request, not checked on a stopped account.
 
 Tests: `scripts/test-account-funds.mjs` stands the account in as stopped after the drive is made: the banner and its Add funds, an upload stopped before sending, 390 px, × then serving again, and a spent budget (its reset time, no Add funds).
+
+### D52 — The Security section without the share key (user decision, 2026-12-09)
+
+Sending files to a wallet address was hidden with Storage v0.2.0 (D48), but the sidebar's Security section still showed a **Share key** row ("Lets others send you encrypted files…") and counted a missing one as a gap ("Share key not published"), prompting users about a feature nobody could use. The row, that gap, the assistant's `shareKey` fact and its `share-key` target are removed. Setup still puts the share key in the card, so sending to a wallet can come back when a directory of drives exists.
+
+Also: Recovery's **Off** state and the "Recovery off" gap are gone (every drive is set up with the wallet signature or the password, so it can't happen); the Password row's hint says the lost-wallet open needs the email sign-in first.
+
+Tests: `scripts/test-password-only.mjs` checks there is no Share key row.

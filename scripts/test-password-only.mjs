@@ -150,10 +150,10 @@ try {
       card.account === deriveStorageKey(hexToBytes(masterKeyHex)).address.toLowerCase(),
     JSON.stringify({ found: Boolean(found), password: Boolean(card?.wrappedUnderPassword), signature: Boolean(card?.wrappedUnderSignature), shareKey: Boolean(card?.shareKey) }))
 
-  check('security rows: Recovery "Password only", Password "Set", Share key "Not published"',
+  check('security rows: Recovery "Password only", Password "Set", no Share key row (D52)',
     (await status(page, 'recovery').textContent()).includes('Password only') &&
       (await status(page, 'password').textContent()).includes('Set') &&
-      (await status(page, 'share-key').textContent()).includes('Not published'))
+      (await page.locator('.sec-row[data-row="share-key"]').count()) === 0)
 
   const nudge = page.locator('.banner', { hasText: 'Your drive is ready.' })
   await nudge.waitFor({ timeout: 10_000 })

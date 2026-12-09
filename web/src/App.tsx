@@ -2428,7 +2428,6 @@ export default function App() {
     readOnly,
     recovery: hasBackup ? 'on' : hasBackup === false ? 'off' : wallet && !backupCheckError ? 'checking' : 'unknown',
     password: hasPassword ? 'set' : hasPassword === false ? 'not-set' : 'unknown',
-    shareKey: card?.shareKey ? 'published' : hasBackup === false ? 'not-published' : hasBackup === null ? 'checking' : 'unknown',
     onDeviceAi: !smart.enabled ? 'off' : smart.model.loading ? 'loading' : smart.model.error ? 'error' : 'ready',
     view: view === 'trash' ? 'trash' : 'drive',
     uploading: queue.some((q) => q.state !== 'done' && q.state !== 'error'),
@@ -2437,9 +2436,7 @@ export default function App() {
   })
   // what the Security section still lacks, for its folded heading (the rows' own words)
   const securityGaps: string[] = []
-  if (card && !card.wrappedUnderSignature && !card.wrappedUnderPassword) securityGaps.push('Recovery off')
   if (hasPassword === false) securityGaps.push('Password not set')
-  if (card?.wrappedUnderSignature && !card.shareKey) securityGaps.push('Share key not published')
 
   const showForAssistant = (target: string) =>
     highlight(target, (sidebar, section) => {
@@ -3250,13 +3247,14 @@ export default function App() {
                               : 'Your drive key, locked to a wallet signature and kept with your drive on 0G'
                           }
                           status={
-                            card?.wrappedUnderSignature ? <SecOk>On</SecOk> : card?.wrappedUnderPassword ? <SecOk>Password only</SecOk> : <SecOff>Off</SecOff>
+                            // every drive is set up with one or the other (D48)
+                            card?.wrappedUnderSignature ? <SecOk>On</SecOk> : <SecOk>Password only</SecOk>
                           }
                         />
                         <SecRow
                           id="password"
                           label="Password"
-                          hint="Opens your drive read-only if you lose this wallet"
+                          hint="Opens your drive read-only if you lose this wallet, after signing in with your email"
                           status={hasPassword ? <SecOk>Set</SecOk> : <SecOff>{hasPassword === null && hasBackup ? 'Unknown' : 'Not set'}</SecOff>}
                           action={
                             <button
@@ -3268,12 +3266,6 @@ export default function App() {
                               {hasPassword ? 'Change' : 'Set'}
                             </button>
                           }
-                        />
-                        <SecRow
-                          id="share-key"
-                          label="Share key"
-                          hint="Lets others send you encrypted files that open with a wallet signature"
-                          status={card?.shareKey ? <SecOk>Published</SecOk> : <SecOff>Not published</SecOff>}
                         />
                       </>
                     )}

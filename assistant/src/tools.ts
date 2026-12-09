@@ -59,7 +59,7 @@ export const TOOLS = [
     function: {
       name: 'drive_status',
       description:
-        "This user's 0GDrive state as on/off facts: wallet connected, drive open, read-only, recovery / password / share key status, on-device AI, uploading, low balance. Contains no addresses, file names or keys. Use it for questions about the user's own setup (\"is my drive backed up?\", \"why can't I…\").",
+        "This user's 0GDrive state as on/off facts: wallet connected, drive open, read-only, recovery / password status, on-device AI, uploading, low balance. Contains no addresses, file names or keys. Use it for questions about the user's own setup (\"is my drive backed up?\", \"why can't I…\").",
       parameters: { type: 'object', properties: {} },
     },
   },
