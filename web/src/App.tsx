@@ -52,6 +52,7 @@ import { Logo } from './Logo'
 import { keepConnectionsWarm, preconnect } from './keepWarm'
 import {
   V2_RECORD_NETWORK,
+  accountStanding,
   backendFor,
   isUnregistered,
   keyMatches,
@@ -70,6 +71,7 @@ import {
   type StorageSignIn,
 } from './v2drive'
 import { StorageSignInForm } from './StorageSignIn'
+import { AccountFunds } from './AccountFunds'
 import { closeOnBackdrop } from './backdrop'
 import { saveBytes, saveFile, fileOf, type Saved } from './saveFile'
 import { askConfirm, askText } from './AskDialog'
@@ -788,6 +790,10 @@ export default function App() {
   /** the signed-in account holds another wallet's drive */
   const [otherWallet, setOtherWallet] = useState<string | null>(null)
   const [accountCopied, setAccountCopied] = useState(false)
+  /** before the drive exists: its account's standing (funded or not); null: unknown (not signed in, key not registered) */
+  const [setupStanding, setSetupStanding] = useState<Standing | null | undefined>(undefined)
+  /** the Add funds dialog (the sidebar's Storage) */
+  const [fundsOpen, setFundsOpen] = useState(false)
   const [folded, setFolded] = useState<Set<string>>(loadFolded)
   const setSectionFolded = useCallback((id: string, fold: boolean) => {
     setFolded((prev) => {
@@ -1147,6 +1153,50 @@ export default function App() {
       document.removeEventListener('visibilitychange', read)
     }
   }, [walletSigner, readOnly, masterKeyHex, refreshWalletBalance, refreshStanding])
+
+  // Before the drive exists: is its account funded? Read with the drive's
+  // storage key when registered, else the sign-in's session key; again every
+  // BALANCE_POLL_MS while shown (0G may fund it meanwhile). Create waits for
+  // funds: a drive's first root can't be stored without them (D50).
+  const onCreateScreen = !!wallet && !readOnly && !(masterKeyHex && card) && hasBackup === false && !otherWallet && !needSignIn
+  const walletAddress = wallet?.address
+  const readSetupStanding = useCallback(async () => {
+    if (!walletAddress) return
+    try {
+      const local = getMasterKeyHex(walletAddress)
+      let st = local ? await standingOf(hexToBytes(local)) : null
+      if (!st && storageSignIn) st = await accountStanding(storageSignIn)
+      setSetupStanding(st)
+    } catch (err) {
+      // unknown is not "unfunded": Create stays, and says so if it fails
+      console.warn('[drive] account standing', err)
+    }
+  }, [walletAddress, storageSignIn])
+  useEffect(() => {
+    if (!onCreateScreen) {
+      setSetupStanding(undefined)
+      return
+    }
+    void readSetupStanding()
+    const read = () => document.visibilityState === 'visible' && void readSetupStanding()
+    const timer = setInterval(read, BALANCE_POLL_MS)
+    document.addEventListener('visibilitychange', read)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', read)
+    }
+  }, [onCreateScreen, readSetupStanding])
+  const setupStopped = setupStanding?.verdict === 'stop'
+
+  // the Add funds dialog: Escape closes it wherever the focus is
+  useEffect(() => {
+    if (!fundsOpen) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setFundsOpen(false)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [fundsOpen])
+  /** focus a dialog as it opens (not on each render: that would take it from its fields) */
+  const focusOnMount = useCallback((e: HTMLElement | null) => e?.focus(), [])
 
   useEffect(() => {
     const offChain = onChainChanged(() => window.location.reload())
@@ -2941,8 +2991,32 @@ export default function App() {
               Setup asks your wallet for 3 signatures (recovery and sharing, then linking your wallet to
               your drive). Your files are kept by your 0G Storage account
               {storageSignIn ? <> ({storageSignIn.email})</> : null}, which pays for the space they take.
+              {setupStanding?.verdict === 'stop' && (
+                <div className="setup-funds">
+                  {setupStanding.reason === 'no_funds' || setupStanding.reason === 'runway' ? (
+                    <>
+                      <p>
+                        <strong>Your 0G Storage account has no funds yet.</strong> Add funds, then create your drive.
+                      </p>
+                      <AccountFunds
+                        accountId={setupStanding.accountId}
+                        funded={false}
+                        signIn={storageSignIn}
+                        onSignedIn={setStorageSignIn}
+                        onPaid={() => void readSetupStanding()}
+                        log={log}
+                      />
+                    </>
+                  ) : (
+                    <p className="error-text">
+                      <Icon name="alert" />
+                      Your 0G Storage account can’t store files now ({setupStanding.reason ?? 'stopped'}).
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="banner-actions">
-                <button className="btn primary" disabled={restoreBusy !== null} onClick={() => void createDrive()}>
+                <button className="btn primary" disabled={restoreBusy !== null || setupStopped} onClick={() => void createDrive()}>
                   {restoreBusy ?? (masterKeyHex ? 'Finish setup' : 'Create my drive')}
                 </button>
                 {!masterKeyHex && (
@@ -2987,7 +3061,7 @@ export default function App() {
                       onChange={(e) => setSetupPw2(e.target.value)}
                       autoComplete="new-password"
                     />
-                    <button className="btn primary" type="submit" disabled={restoreBusy !== null || !setupPw1 || !setupPw2}>
+                    <button className="btn primary" type="submit" disabled={restoreBusy !== null || setupStopped || !setupPw1 || !setupPw2}>
                       {restoreBusy ?? 'Create with password'}
                     </button>
                   </div>
@@ -3112,6 +3186,19 @@ export default function App() {
                         ) : null
                       }
                     />
+                    {standing && (
+                      <SecRow
+                        id="funds"
+                        label="Funds"
+                        hint="Add funds to your 0G Storage account by card."
+                        status={standing.verdict === 'stop' ? <SecOff>Needed</SecOff> : null}
+                        action={
+                          <button className="sec-action" onClick={() => setFundsOpen(true)}>
+                            Add funds
+                          </button>
+                        }
+                      />
+                    )}
                   </div>
                 </SideSection>
               )}
@@ -3651,6 +3738,39 @@ export default function App() {
           }}
           onClose={() => setCategorizeFor(null)}
         />
+      )}
+
+      {fundsOpen && standing && masterKeyHex && (
+        <div className="modal-backdrop" {...closeOnBackdrop(() => setFundsOpen(false))}>
+          <div
+            className="modal funds-modal"
+            role="dialog"
+            aria-label="Add funds"
+            tabIndex={-1}
+            ref={focusOnMount}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2>Add funds</h2>
+            <p className="muted">
+              {standing.verdict === 'serve'
+                ? 'Your 0G Storage account is active. Funds you add keep it paying for your files’ space.'
+                : `Your 0G Storage account can’t store files now (${standing.reason ?? 'stopped'}).`}
+            </p>
+            <AccountFunds
+              accountId={standing.accountId}
+              funded={standing.verdict === 'serve'}
+              signIn={storageSignIn}
+              onSignedIn={setStorageSignIn}
+              onPaid={() => refreshStanding(hexToBytes(masterKeyHex))}
+              log={log}
+            />
+            <div className="modal-actions">
+              <button className="btn" type="button" onClick={() => setFundsOpen(false)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {previewFor && (

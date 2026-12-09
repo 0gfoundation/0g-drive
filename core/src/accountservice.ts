@@ -9,7 +9,9 @@
  * device finds the drive through a session key, a short-lived key bound to
  * that sign-in. The service answers no CORS, so the page reaches it through
  * the drive's own relay (web/api/account.ts); Node calls it directly.
- * See docs/decisions.md D48.
+ * An account's owner adds funds by card here: the service opens 0G Pay's
+ * Stripe checkout for the account, and Pay credits it once Stripe confirms
+ * the payment. See docs/decisions.md D48, D50.
  */
 
 /** A refusal: `{"error": {"code", "message"}}` and its status. */
@@ -58,6 +60,12 @@ export interface ServiceKey {
   expires_at: number
 }
 
+/** A card top-up opened: Stripe's checkout (`cs_test_…` or `cs_live_…`) and its card page. */
+export interface TopUp {
+  id: string
+  url: string
+}
+
 /** What signs a key's registration (EIP-191): an ethers Wallet. */
 export interface MessageSigner {
   address: string
@@ -80,8 +88,8 @@ export class AccountService {
     return new AccountService(this.base, token)
   }
 
-  async call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = {}
+  async call<T>(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<T> {
+    const headers: Record<string, string> = { ...extra }
     if (body !== undefined) headers['content-type'] = 'application/json'
     if (this.token) headers.authorization = `Bearer ${this.token}`
     const res = await fetch(this.base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -141,6 +149,22 @@ export class AccountService {
   async registerSessionKey(key: MessageSigner, account: string, principal: string, ttlSecs: number): Promise<ServiceKey> {
     const proof = await this.proof(key, account, principal)
     return this.call('POST', `/v1/accounts/${encodeURIComponent(account)}/session-keys`, { product: 'storage', ttl_secs: ttlSecs, ...proof })
+  }
+
+  /**
+   * Open a card top-up of `amountMicros` (whole cents, $0.50 to $10,000) for
+   * `account`: Stripe's card page, to send the person to. Paying it credits
+   * the account; the page it returns to is the 0G console's. A session only
+   * (an owner or billing manager). The same `idempotencyKey` again answers
+   * the same checkout.
+   */
+  startTopUp(account: string, amountMicros: number, idempotencyKey: string): Promise<TopUp> {
+    return this.call('POST', `/v1/accounts/${encodeURIComponent(account)}/topups`, { amount_micros: amountMicros }, { 'idempotency-key': idempotencyKey })
+  }
+
+  /** Whether a top-up was paid, and what it credited (micro-USD). */
+  topUp(account: string, id: string): Promise<{ paid: boolean; credited_micros: number }> {
+    return this.call('GET', `/v1/accounts/${encodeURIComponent(account)}/topups/${encodeURIComponent(id)}`)
   }
 
   /** Revoke a key (a session, or a management key with keys:manage). */

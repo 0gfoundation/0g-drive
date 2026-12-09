@@ -14,7 +14,7 @@ This guide explains how to use each feature and what happens underneath. For the
    Once connected, the app reconnects by itself next time, without a prompt, as long as the wallet still allows this site. The **⌄** next to your address opens **Switch wallet or account** (pick another wallet app, or another account in yours) and **Disconnect** (this device stops reconnecting until you click Connect again). Switching accounts inside your wallet works too: the app starts over in the new account.
 3. **Sign in to 0G Storage.** The banner asks for your email: click **Email me a code**, type the code from the email, then **Continue**. Your files are kept by your account at 0G — the same account in every 0G app — which pays for the space they take. Your wallet needs no 0G: nothing in the drive sends a transaction.
 
-   On the testnet, **0G funds accounts**: until yours is funded, the drive is created but can't store files (the sidebar's **Storage** row says **Stopped**). Click **Copy account id** there and send the id to your 0G contact.
+   Your account needs funds before the drive can be created. Until it has them, the start screen says **Your 0G Storage account has no funds yet**, shows the **account id** (with **Copy**) and **Add funds**, and **Create my drive** waits. **Add funds** takes an amount in dollars ($0.50 to $10,000) and opens Stripe's card page in a new tab: pay there, come back, and the drive sees the payment by itself (Stripe returns you to 0G's console page; you can close that tab). On the testnet you can also send the account id to your 0G contact, who funds it. Once the account has funds, **Create my drive** comes back.
 4. **Create your drive.** If the account has no drive yet, the banner says "Create your drive." Click **Create my drive**. A random *drive key* is generated in your browser, its storage key is registered with your 0G Storage account, then your wallet asks for:
    - **2 signatures of the same message** — the recovery signature. The app checks that your wallet signs it the same way both times: on a new device, that signature is what unlocks your drive.
    - **1 signature linking your wallet to your drive**, so the app can tell your drive from anyone else's.
@@ -38,7 +38,7 @@ Your drive has its own **storage key**, derived from your drive key and register
 | Create a share link | nothing |
 | Browse, preview, download, search | nothing |
 
-**Your 0G Storage account** shows in the sidebar's **Storage** section: **Active** when it can store files, **Stopped** with the reason when it can't (not funded yet, say), and **Copy account id**. The account pays in USD: on testnet $0.0137 per TB-hour for each of the 5 copies kept (about $0.25 per GB a month), and an upload needs a balance covering a week of everything the account would then hold. While the account is stopped, uploads are refused before anything is sent; an upload refused on the way fails with the reason in words. Keep it funded: an account whose balance stays negative for 2 hours (testnet) may have its files erased. **Delete forever** (from the trash) deletes the file from 0G Storage and stops its cost; replaced versions of your folder listings are deleted the same way.
+**Your 0G Storage account** shows in the sidebar's **Storage** section: **Active** when it can store files, **Stopped** with the reason when it can't (not funded yet, say), and **Copy account id**; its **Funds** row has **Add funds**, to pay by card (the same as before setup; it asks you to sign in with your email first when you haven't this visit, and only the drive's own account's email is accepted). The account pays in USD: on testnet $0.0137 per TB-hour for each of the 5 copies kept (about $0.25 per GB a month), and an upload needs a balance covering a week of everything the account would then hold. While the account is stopped, uploads are refused before anything is sent; an upload refused on the way fails with the reason in words. Keep it funded: an account whose balance stays negative for 2 hours (testnet) may have its files erased. **Delete forever** (from the trash) deletes the file from 0G Storage and stops its cost; replaced versions of your folder listings are deleted the same way.
 
 ## On a phone
 
@@ -96,7 +96,7 @@ The sidebar's **Storage**, **Security** and **On-device AI** sections fold: clic
 
 ## Storage account
 
-The **Storage** section at the top of the sidebar shows your 0G Storage account's standing: **Active**, or **Stopped** with the reason (`no_funds`: not funded yet or spent; a budget spent; …), or **Not set up** while the drive's key isn't registered. **Copy account id** copies the id to send 0G for funding (on testnet, 0G funds accounts; there is no top-up page yet). The app doesn't show the balance itself: only the account's owner, signed in, can read it. The standing and your wallet's balance are read again every 30 seconds while the page is open.
+The **Storage** section at the top of the sidebar shows your 0G Storage account's standing: **Active**, or **Stopped** with the reason (`no_funds`: not funded yet or spent; a budget spent; …), or **Not set up** while the drive's key isn't registered. **Copy account id** copies the id to send 0G for funding; **Add funds** (the **Funds** row) pays by card through 0G Pay and Stripe. The app doesn't show the balance itself: only the account's owner, signed in, can read it. The standing and your wallet's balance are read again every 30 seconds while the page is open.
 
 ## Security: recovery, password, share key, key file
 
@@ -175,7 +175,7 @@ The assistant answers questions about 0GDrive and 0G. It runs in a separate, iso
 
 - **"Looking for your drive…" for long** — the app lists your 0G Storage account; slow or failed. If it says it couldn't check, use **Retry**. Never create a new drive while this is unknown.
 - **No sign-in email** — check spam; **Use another email** goes back to the address field. A wrong or old code says so; too many tries asks you to wait a few minutes.
-- **"Your 0G Storage account has no funds for this yet"**, or Storage says **Stopped (no_funds)** — on testnet, send your account id (**Copy account id**) to your 0G contact; once funded, upload again (or **Finish setup**).
+- **"Your 0G Storage account has no funds for this yet"**, or Storage says **Stopped (no_funds)** — **Add funds** (Storage, in the sidebar) to pay by card, or on testnet send your account id (**Copy account id**) to your 0G contact; once funded, upload again (or **Finish setup**).
 - **"This email's 0G Storage account has another wallet's drive"** — one account holds one drive: connect that wallet, or sign in with another email.
 - **"Models failed to load (…)"** next to Smart search — the reason is in brackets (also in Activity). *Not enough memory on this device* is common on phones and in wallet apps' browsers: smart search needs about 1 GB there; search keeps matching file names. *Couldn't download the models* — check the connection and retry from the search box.
 - **A change didn't happen** — the page closed before it was saved; do it again.
