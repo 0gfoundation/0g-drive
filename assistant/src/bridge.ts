@@ -12,7 +12,6 @@ export interface DriveStatus {
   readOnly: boolean
   recovery: 'on' | 'off' | 'checking' | 'unknown'
   password: 'set' | 'not-set' | 'unknown'
-  shareKey: 'published' | 'outdated' | 'not-published' | 'checking' | 'unknown'
   onDeviceAi: 'off' | 'ready' | 'loading' | 'error'
   view: 'drive' | 'trash'
   uploading: boolean
@@ -26,7 +25,6 @@ export const SHOW_TARGETS = [
   'security',
   'recovery',
   'password',
-  'share-key',
   'key-file',
   'upload',
   'new-folder',

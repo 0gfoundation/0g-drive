@@ -19,7 +19,7 @@ This guide explains how to use each feature and what happens underneath. For the
    - **2 signatures of the same message** — the recovery signature. The app checks that your wallet signs it the same way both times: on a new device, that signature is what unlocks your drive.
    - **1 signature linking your wallet to your drive**, so the app can tell your drive from anyone else's.
 
-   Recovery and your share key are on from the start; there is nothing else to set up. If setup stops halfway (a closed wallet window, or an account not funded yet), the banner says **Finish setup**: it uses the same drive key.
+   Recovery is on from the start; there is nothing else to set up. If setup stops halfway (a closed wallet window, or an account not funded yet), the banner says **Finish setup**: it uses the same drive key.
 
    **If your wallet gives a different signature each time** (some smart-contract, passkey, MPC and social-login wallets), the app says so after the first two signatures and offers **Set up with a recovery password instead**: type a password twice (at least 12 characters), then 1 signature. Such a drive opens on another device only with that password or the key file — the app offers the key file as soon as setup ends. A smart-contract wallet that isn't deployed yet is refused before the drive is saved: make one transaction from it first, or use another wallet.
 
@@ -98,15 +98,14 @@ The sidebar's **Storage**, **Security** and **On-device AI** sections fold: clic
 
 The **Storage** section at the top of the sidebar shows your 0G Storage account's standing: **Active**, or **Stopped** with the reason (`no_funds`: not funded yet or spent; a budget spent; …), or **Not set up** while the drive's key isn't registered. **Copy account id** copies the id to send 0G for funding; **Add funds** (the **Funds** row) pays by card through 0G Pay and Stripe. The app doesn't show the balance itself: only the account's owner, signed in, can read it. The standing and your wallet's balance are read again every 30 seconds while the page is open.
 
-## Security: recovery, password, share key, key file
+## Security: recovery, password, key file
 
 The **Security** section of the sidebar shows:
 
 | Row | Meaning | Action |
 |---|---|---|
 | **Recovery** | Your drive key, locked to your wallet's recovery signature and kept with your drive on 0G Storage. On a new device: connect wallet → sign in by email → **Restore my drive** → sign once. **Password only** for a drive set up with a recovery password instead. | — (on from setup) |
-| **Password** | A second lock on the drive key, for when you lose the wallet. | **Set** / **Change** (no wallet prompt) |
-| **Share key** | The public key for links encrypted to your wallet (off for now). **Not published** for a password-only drive. | — (published at setup) |
+| **Password** | A second lock on the drive key, for when you lose the wallet: it opens the drive read-only, after signing in with your email. | **Set** / **Change** (no wallet prompt) |
 | **Key file** | A copy of your drive key to keep offline. | **Export** |
 
 The locked copies of your drive key live in your drive's **card**: a small public record at the start of your drive's root file, with your wallet address, your drive's storage key, your wallet's linking signature and your share key. It's readable by any key of your 0G Storage account, so a new device signed in to it can find and unlock your drive; without your wallet's signature, the password or the key file, it's only encrypted bytes.

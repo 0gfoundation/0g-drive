@@ -15,7 +15,6 @@ export interface DriveStatus {
   readOnly: boolean
   recovery: 'on' | 'off' | 'checking' | 'unknown'
   password: 'set' | 'not-set' | 'unknown'
-  shareKey: 'published' | 'outdated' | 'not-published' | 'checking' | 'unknown'
   onDeviceAi: 'off' | 'ready' | 'loading' | 'error'
   view: 'drive' | 'trash'
   uploading: boolean
@@ -36,7 +35,6 @@ const TARGETS: Record<string, { selector: string; sidebar?: boolean; section?: s
   security: { selector: '[data-guide="security"]', sidebar: true, section: 'security' },
   recovery: { selector: '.sec-row[data-row="recovery"]', sidebar: true, section: 'security' },
   password: { selector: '.sec-row[data-row="password"]', sidebar: true, section: 'security' },
-  'share-key': { selector: '.sec-row[data-row="share-key"]', sidebar: true, section: 'security' },
   'key-file': { selector: '.sec-row[data-row="key-file"]', sidebar: true, section: 'security' },
   upload: { selector: '.dropzone' },
   'new-folder': { selector: '[data-guide="new-folder"]' },
