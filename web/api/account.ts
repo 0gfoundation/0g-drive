@@ -3,14 +3,16 @@
 // signs in by an emailed code, registers its storage key and, on a new
 // device, a session key to find the drive (docs/decisions.md D48); and adds
 // funds to the account by card: a top-up opens 0G Pay's Stripe checkout
-// for it, read back to see it paid (D50).
+// for it, read back to see it paid (D50); and shows the account's balance
+// to its owner, signed in (D53).
 //
 // On Vercel this is a function (web/vercel.json rewrites /_account/… to
 // /api/account?path=…); the dev server runs the same handler (vite.config.ts).
 // Stores and logs nothing: the session token passes through in the
 // Authorization header, as the page sent it. Only the routes the drive
 // uses, and only storage keys: no management keys or members; of money,
-// a card top-up and its status alone.
+// the balance, a card top-up and its status alone (the service answers the
+// balance to the owner's sign-in, not to a storage key).
 
 const SERVICE = 'https://galileo-account-server.0g.ai'
 const MAX_BODY = 16 * 1024
@@ -25,6 +27,7 @@ const ROUTES: [string, RegExp][] = [
   ['DELETE', /^\/v1\/keys\/[\w-]+$/],
   ['POST', /^\/v1\/accounts\/[\w-]+\/topups$/],
   ['GET', /^\/v1\/accounts\/[\w-]+\/topups\/cs_(test|live)_\w+$/],
+  ['GET', /^\/v1\/accounts\/[\w-]+\/balance$/],
 ]
 
 const deny = (status: number) => new Response(null, { status })

@@ -590,3 +590,13 @@ Sending files to a wallet address was hidden with Storage v0.2.0 (D48), but the 
 Also: Recovery's **Off** state and the "Recovery off" gap are gone (every drive is set up with the wallet signature or the password, so it can't happen); the Password row's hint says the lost-wallet open needs the email sign-in first.
 
 Tests: `scripts/test-password-only.mjs` checks there is no Share key row.
+
+### D53 — The account's balance, to its signed-in owner (user decision, 2026-12-10)
+
+The drive showed whether the account could store, never how much it held. The account service gives the balance (what's left after what's owed, the debt, the daily cost of what's kept and how long the balance lasts at it) to an owner's or billing manager's sign-in, or to a key holding `account:read`. The drive's storage key holds no such scope; giving it one would let anyone with the drive key (a password-opened device, a key file) read the whole account's spend too. The user chose to show it with the email sign-in instead.
+
+- **The relay** passes `GET /v1/accounts/{id}/balance` (the service answers it to the owner's sign-in only).
+- **The funds panel** (`AccountFunds`: before setup, and the sidebar's Add funds dialog) shows it once signed in: "Balance $4.82 · lasts about 3 weeks at today's use", or "owes $1.25". A balance 0G Pay hasn't been read for yet (`read_at` 0) is no answer, not $0: it shows "reading…" and asks again (every 3 s, 5 times). It's read again once a top-up is paid. Without a sign-in it isn't shown; the panel asks to sign in "to see your balance or add funds by card".
+- Not shown all the time: that needs the balance in the key's standing, which the drive reads every 30 s (to raise with 0G); it would also allow a warning before the account stops (D51).
+
+Tests: `scripts/test-account-funds.mjs` stands in for the balance: the relay passes the route; "reading…" then the amount owed; the new amount and how long it lasts after a paid top-up; none without a sign-in.

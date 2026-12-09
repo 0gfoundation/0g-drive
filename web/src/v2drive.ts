@@ -26,6 +26,7 @@ import {
   type AccountCard,
   type DownloadOpts,
   type ServiceAccount,
+  type Balance,
   type Standing,
 } from '@0gdrive/core'
 
@@ -89,6 +90,32 @@ export function startTopUp(s: StorageSignIn, cents: number) {
 /** Whether that top-up is paid. */
 export async function topUpPaid(s: StorageSignIn, id: string): Promise<boolean> {
   return (await s.service.topUp(s.account.id, id)).paid
+}
+
+/** The account's storage balance, for its signed-in owner (D53); null: nothing stored or paid yet. */
+export function accountBalance(s: StorageSignIn): Promise<Balance | null> {
+  return s.service.balance(s.account.id)
+}
+
+const usd = (micros: number) => (micros / 1e6).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
+
+/** How long, in words: "about 3 weeks". */
+function lasts(secs: number): string {
+  const days = secs / 86400
+  if (days < 1) return 'less than a day'
+  if (days < 14) return `about ${Math.round(days)} day${Math.round(days) === 1 ? '' : 's'}`
+  if (days < 60) return `about ${Math.round(days / 7)} weeks`
+  if (days < 730) return `about ${Math.round(days / 30)} months`
+  return `about ${Math.round(days / 365)} years`
+}
+
+/** A balance in words, or null while Pay hasn't been read (not $0: ask again). */
+export function balanceWords(b: Balance | null): { amount: string; detail: string | null } | null {
+  if (!b) return { amount: usd(0), detail: null }
+  if (!b.read_at) return null
+  const owes = b.debt_micros > 0 ? `owes ${usd(b.debt_micros)}` : null
+  const runway = b.runway_secs !== undefined && b.live_micros > 0 ? `lasts ${lasts(b.runway_secs)} at today’s use` : null
+  return { amount: usd(b.live_micros), detail: [owes, runway].filter(Boolean).join(' · ') || null }
 }
 
 /** The wallet's drive from the drive key on this device, or null (none yet: setup unfinished). */
