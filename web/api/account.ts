@@ -1,0 +1,70 @@
+// /_account/v1/…: relay to the 0G account service, which answers no CORS,
+// so a page can't call it itself (core/src/accountservice.ts). The drive
+// signs in by an emailed code, registers its storage key and, on a new
+// device, a session key to find the drive (docs/decisions.md D48).
+//
+// On Vercel this is a function (web/vercel.json rewrites /_account/… to
+// /api/account?path=…); the dev server runs the same handler (vite.config.ts).
+// Stores and logs nothing: the session token passes through in the
+// Authorization header, as the page sent it. Only the routes the drive
+// uses, and only storage keys: no management keys, members or money.
+
+const SERVICE = 'https://galileo-account-server.0g.ai'
+const MAX_BODY = 16 * 1024
+const TIMEOUT_MS = 30_000
+
+const ROUTES: [string, RegExp][] = [
+  ['POST', /^\/v1\/auth\/email\/(start|verify)$/],
+  ['GET', /^\/v1\/accounts$/],
+  ['GET', /^\/v1\/accounts\/[\w-]+\/keys$/],
+  ['POST', /^\/v1\/keys\/nonce$/],
+  ['POST', /^\/v1\/accounts\/[\w-]+\/(keys|session-keys)$/],
+  ['DELETE', /^\/v1\/keys\/[\w-]+$/],
+]
+
+const deny = (status: number) => new Response(null, { status })
+
+/** A key registration through here makes a storage key and nothing else. */
+function storageKeyOnly(path: string, body: string): boolean {
+  if (!/\/(keys|session-keys)$/.test(path) || path === '/v1/keys/nonce') return true
+  try {
+    const b = JSON.parse(body) as { type?: unknown; purpose?: unknown; products?: unknown; product?: unknown; scopes?: unknown }
+    if (path.endsWith('/session-keys')) return b.product === 'storage'
+    return b.type === 'signed' && (b.purpose ?? 'product') === 'product' && JSON.stringify(b.products) === '["storage"]' && b.scopes === undefined
+  } catch {
+    return false
+  }
+}
+
+async function relay(request: Request): Promise<Response> {
+  const path = '/' + (new URL(request.url).searchParams.get('path') ?? '')
+  if (path.includes('..') || !ROUTES.some(([m, re]) => m === request.method && re.test(path))) return deny(404)
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) return deny(413)
+  const body = request.method === 'POST' ? await request.text() : undefined
+  if (body && body.length > MAX_BODY) return deny(413)
+  if (request.method === 'POST' && !storageKeyOnly(path, body ?? '')) return deny(403)
+
+  const headers: Record<string, string> = {}
+  const auth = request.headers.get('authorization')
+  if (auth) headers.authorization = auth
+  if (body) headers['content-type'] = 'application/json'
+  let up: Response
+  try {
+    up = await fetch(SERVICE + path, {
+      method: request.method,
+      headers,
+      body: body || undefined,
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(TIMEOUT_MS)]),
+    })
+  } catch {
+    return deny(502)
+  }
+  return new Response(await up.text(), {
+    status: up.status,
+    headers: { 'content-type': up.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store', 'x-0gdrive-relay': '1' },
+  })
+}
+
+export const GET = relay
+export const POST = relay
+export const DELETE = relay

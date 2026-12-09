@@ -6,23 +6,24 @@
 //   first as "Last used"; Escape dismisses with no request; phone width
 //   one wallet that only sets window.ethereum → connects with no picker
 //   a wallet that signs with a random nonce → drive setup refused after 2
-//   signatures, before the deposit (no transaction), and no drive opens
+//   signatures, before the first root (no transaction), and no drive opens
 //   a wallet that returns a non-ECDSA (smart-account) signature → refused
 //   after 1 signature
 //   both are offered a recovery-password setup: the random-nonce wallet
-//   signs the binding and is asked for the deposit; the non-ECDSA one (an
+//   signs the binding and its drive is created; the non-ECDSA one (an
 //   address with no contract: an undeployed smart account) is refused
-//   before the deposit; the offer fits 390 px
-//   a wallet with no 0G → setup says so in words (with its balance) after
-//   the stability check, before the binding signature; a deposit refused
-//   for lack of 0G at the gas estimate says so too
+//   before the first root; the offer fits 390 px
+//   a wallet with no 0G creates its drive: setup sends no transaction
+// The drives it creates are stored in the test account (scripts/v2-account.mjs,
+// through the sign-in stand-in) and deleted at the end.
 //
 //   node scripts/test-wallet-picker.mjs [http://localhost:5173]
 import { chromium } from 'playwright'
 import { connectExtension } from './lib/connect.mjs'
 import { ethers } from 'ethers'
 import { secp256k1 } from '@noble/curves/secp256k1'
-import { getNetworkConfig } from '../core/dist/index.js'
+import { RelayerClient, V2_TESTNET, deriveStorageKey, getNetworkConfig, hexToBytes } from '../core/dist/index.js'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const network = getNetworkConfig('testnet', 'turbo')
@@ -92,11 +93,27 @@ function mockWallet(name, rdns, sign = 'ok', balance = null) {
 }
 
 const browser = await chromium.launch()
+const relayer = new RelayerClient(V2_TESTNET)
+/** drive keys of the drives this run created: their files are deleted at the end */
+const drives = []
+const keep = async (page, address) => {
+  const hex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), address)
+  if (hex) drives.push(hex)
+}
+/** Delete the drives kept so far: one drive per account (D48), so the next wallet's can be made. */
+const discard = async () => {
+  for (const hex of drives.splice(0)) {
+    const key = deriveStorageKey(hexToBytes(hex))
+    const files = await runFiles(relayer, key)
+    for (const f of files) await relayer.delete(key, f.dataHash).catch(() => undefined)
+  }
+}
 const errors = []
 
 /** A page with these wallets: all announced via EIP-6963, unless `announce` is false (then only window.ethereum = the first). */
 async function open(wallets, { announce = true, viewport = { width: 1280, height: 900 } } = {}) {
   const context = await browser.newContext({ viewport })
+  await mockAccountService(context)
   const page = await context.newPage()
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   await page.exposeFunction('__wallet', async (i, method, params) => {
@@ -160,12 +177,12 @@ try {
 
     await page.getByRole('button', { name: 'Connect wallet' }).click()
     await page.getByRole('button', { name: /Beta Wallet/ }).click()
-    await page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 120_000 })
     check('the chosen wallet connects; the other gets no request',
       beta.count('eth_requestAccounts') === 1 && alpha.calls.length === 0, JSON.stringify({ alpha: alpha.calls.length, beta: beta.calls.length }))
 
     await page.reload()
-    await page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 120_000 })
     check('after a reload, the last-used wallet reconnects by itself, without a prompt',
       beta.count('eth_requestAccounts') === 1 && alpha.count('eth_requestAccounts') === 0,
       JSON.stringify({ beta: beta.calls.slice(-4) }))
@@ -188,7 +205,7 @@ try {
       page.waitForFunction((a) => document.querySelector('.address')?.getAttribute('title') === a, addr, { timeout: 120_000 })
     await page.goto(base)
     await connectExtension(page)
-    await page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 120_000 })
     const A = w.address()
 
     // wallets also announce the account on connect: the same one changes nothing
@@ -202,7 +219,7 @@ try {
     const B = w.address()
     await emit(B)
     await onAccount(B)
-    await page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 120_000 })
     check('another account in the wallet: the app starts over in it, nothing of the first left',
       (await page.evaluate(() => window.__marker)) === undefined && (await shown()) === B)
 
@@ -226,7 +243,7 @@ try {
     await page.getByRole('button', { name: 'Wallet menu' }).click()
     await connectExtension(page, page.getByRole('menuitem', { name: 'Switch wallet or account' }))
     await onAccount(A)
-    await page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 120_000 })
     check('Switch wallet or account: asks the wallet, then the app reloads into the chosen account',
       w.count('wallet_requestPermissions') === 1 && (await shown()) === A)
 
@@ -239,9 +256,9 @@ try {
     check('Disconnect: back to the start screen, and a reload stays disconnected',
       w.count('wallet_revokePermissions') === 1 && (await page.locator('.address').count()) === 0)
     await connectExtension(page)
-    await page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 120_000 })
     await page.reload()
-    await page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 120_000 })
     check('connecting again: the next reload reconnects by itself', (await shown()) === A)
 
     // the wallet disconnects the site itself
@@ -262,7 +279,7 @@ try {
     const preconnected = await page.evaluate(() =>
       [...document.querySelectorAll('link[rel=preconnect]')].some((l) => l.href.startsWith('https://evmrpc-testnet.0g.ai')))
     await connectExtension(page)
-    await page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 120_000 })
     await page.waitForTimeout(5000) // let the connect traffic settle
     const pings = () => ({ wallet: w.count('eth_blockNumber'), app: rpc.filter((b) => b.includes('eth_blockNumber')).length })
     const a = pings()
@@ -321,7 +338,7 @@ try {
     const picker = await page.locator('.wallet-picker').waitFor({ timeout: 3000 }).then(() => true, () => false)
     const all = picker ? await page.$$eval('.wallet-picker .wallet-name', (els) => els.map((e) => e.textContent)) : []
     if (picker) await page.locator('.wallet-picker .wallet-option').first().click()
-    await page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 120_000 })
     check(picker ? 'one wallet (window.ethereum only) + WalletConnect: the picker lists the wallet first' : 'one wallet (window.ethereum only): connects with no picker',
       (!picker || (all.length === 2 && all[0] === 'Browser wallet' && all[1].startsWith('WalletConnect'))) && solo.count('eth_requestAccounts') === 1,
       JSON.stringify(all))
@@ -333,13 +350,12 @@ try {
     ['random', 'a wallet that signs with a random nonce', 2, /different signature when asked to sign the same message twice/],
     ['contract', 'a smart-account (non-ECDSA) signature', 1, /isn’t a standard signature by your address/],
   ]) {
-    // it reports holding 1 0G, so setup gets past the balance check to the deposit
     const w = mockWallet('Odd Wallet', 'com.example.odd', sign, ethers.parseEther('1'))
     const { context, page } = await open([w])
     await page.goto(base)
     await connectExtension(page)
-    // setup starts with the recovery signature: an unstable one stops it before the deposit
-    await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+    // setup starts with the recovery signature: an unstable one stops it before the first root
+    await createDrive(page)
     const err = page.getByText(pattern).first()
     await err.waitFor({ timeout: 60_000 })
     const text = await err.textContent()
@@ -349,41 +365,45 @@ try {
         (await page.getByRole('button', { name: /Create my drive|Finish setup/ }).count()) === 1,
       JSON.stringify({ sign: w.count('personal_sign'), tx: w.count('eth_sendTransaction'), text: text.slice(0, 120) }))
 
-    // the password-only setup it offers: 1 more signature (the binding), then the deposit;
-    // a non-ECDSA signature from an address with no contract can't be checked, so no deposit
+    // the password-only setup it offers: 1 more signature (the binding), then the first root;
+    // a non-ECDSA signature from an address with no contract can't be checked, so no drive
     const form = page.locator('form.password-setup')
     await form.waitFor({ timeout: 10_000 })
     await form.locator('input').nth(0).fill('violet anchor tundra lemonade')
     await form.locator('input').nth(1).fill('violet anchor tundra lemonade')
     await form.getByRole('button', { name: 'Create with password' }).click()
-    // the deposit fails on the unfunded key (at the RPC's gas estimate), in words
-    const outcome = sign === 'random' ? /doesn’t have enough 0G for the 0\.1 0G deposit and its network fee/ : /can’t be checked on 0G/
-    const depositTried = () => w.count('eth_estimateGas') + w.count('eth_sendTransaction')
-    const err2 = page.getByText(outcome).first()
-    await err2.waitFor({ timeout: 60_000 })
-    check(sign === 'random'
-      ? `${name}: a recovery password is offered; with it, 1 more signature, then the deposit, refused for lack of 0G in words`
-      : `${name}: a recovery password is offered, but an undeployed smart account is refused before the deposit`,
-      w.count('personal_sign') === wantSigs + 1 && (sign === 'random' ? depositTried() > 0 : depositTried() === 0) &&
-        (await page.getByRole('button', { name: 'New folder', exact: true }).count()) === 0,
-      JSON.stringify({ sign: w.count('personal_sign'), deposit: depositTried(), text: (await err2.textContent()).slice(0, 120) }))
+    if (sign === 'random') {
+      await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 3 * 60_000 })
+      await keep(page, w.address())
+      check(`${name}: a recovery password is offered; with it, 1 more signature and the drive is created, no transaction`,
+        w.count('personal_sign') === wantSigs + 1 && w.count('eth_sendTransaction') === 0,
+        JSON.stringify({ sign: w.count('personal_sign'), tx: w.count('eth_sendTransaction') }))
+    } else {
+      const err2 = page.getByText(/can’t be checked on 0G/).first()
+      await err2.waitFor({ timeout: 60_000 })
+      check(`${name}: a recovery password is offered, but an undeployed smart account is refused before the first root`,
+        w.count('personal_sign') === wantSigs + 1 && w.count('eth_sendTransaction') === 0 &&
+          (await page.getByRole('button', { name: 'New folder', exact: true }).count()) === 0,
+        JSON.stringify({ sign: w.count('personal_sign'), text: (await err2.textContent()).slice(0, 120) }))
+    }
     await context.close()
+    await discard()
   }
 
-  // ── a wallet with no 0G: told so in words, before the third signature ──
+  // ── a wallet with no 0G: creates its drive (setup sends no transaction) ──
   {
     const w = mockWallet('Empty Wallet', 'com.example.empty')
     const { context, page } = await open([w])
     await page.goto(base)
     await connectExtension(page)
-    await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
-    const err = page.getByText(/doesn’t have enough 0G for the 0\.1 0G deposit/).first()
-    await err.waitFor({ timeout: 60_000 })
-    const text = await err.textContent()
-    check('a wallet with no 0G: setup says it needs 0G for the deposit (and what it has), after 2 signatures, before any transaction',
-      w.count('personal_sign') === 2 && w.count('eth_sendTransaction') === 0 && /\(it has 0\.0 0G\)/.test(text) && !/transaction=/.test(text),
-      JSON.stringify({ sign: w.count('personal_sign'), tx: w.count('eth_sendTransaction'), text: text.slice(0, 160) }))
+    await createDrive(page)
+    await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 3 * 60_000 })
+    await keep(page, w.address())
+    check('a wallet with no 0G creates its drive: 3 signatures, no transaction',
+      w.count('personal_sign') === 3 && w.count('eth_sendTransaction') === 0,
+      JSON.stringify({ sign: w.count('personal_sign'), tx: w.count('eth_sendTransaction') }))
     await context.close()
+    await discard()
   }
 
   // ── phone: the password-only setup offer fits 390 px ──
@@ -392,7 +412,7 @@ try {
     const { context, page } = await open([w], { viewport: { width: 390, height: 844 } })
     await page.goto(base)
     await connectExtension(page)
-    await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+    await createDrive(page)
     await page.locator('form.password-setup').waitFor({ timeout: 60_000 })
     const m = await page.evaluate(() => {
       const parts = [...document.querySelectorAll('form.password-setup input, form.password-setup button')].map((e) => e.getBoundingClientRect())
@@ -406,6 +426,8 @@ try {
   check('run completed', false, e.message.split('\n').slice(0, 12).join(' | '))
 } finally {
   await browser.close()
+  await discard()
+  await revokeTestKeys()
 }
 
 if (errors.length) console.log(errors.join('\n'))

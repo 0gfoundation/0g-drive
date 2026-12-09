@@ -19,7 +19,8 @@ check('data hash of 2.5 MiB of zeros (3 chunks)', zeros.dataHash === '76bdbfa9f0
 
 const key = new ethers.Wallet('0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318')
 check('test key address', key.address === '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23', key.address)
-const client = new RelayerClient(V2_TESTNET)
+// the guide's vectors are signed for the v0.1 PaymentVault's address
+const client = new RelayerClient({ ...V2_TESTNET, storagePayouts: '0x8A3366F6E2F44DaDa740Ea725C24F11a180CCEcD' })
 const realNow = Date.now
 Date.now = () => 1762000000 * 1000
 const { headers } = await client.sign(key, 'Upload', { dataHash: '0x9f2c5e1a7b3d4c6e8f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60', fileSize: 10737418240 })

@@ -67,7 +67,7 @@ interface Turn {
 const SUGGESTIONS = [
   'How do I recover my drive if I lose my wallet?',
   'Is my drive backed up?',
-  'How does “Encrypted to recipient” sharing work?',
+  'How do I fund my 0G Storage account?',
   'How does 0G Storage make sure my file is really stored?',
 ]
 

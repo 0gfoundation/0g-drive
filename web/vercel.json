@@ -6,9 +6,10 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/_models/:path*", "destination": "/api/models?path=:path*" },
-    { "source": "/_node/:target", "destination": "/api/node?target=:target" }
+    { "source": "/_node/:target", "destination": "/api/node?target=:target" },
+    { "source": "/_account/:path*", "destination": "/api/account?path=:path*" }
   ],
-  "functions": { "api/models.ts": { "maxDuration": 300 }, "api/node.ts": { "maxDuration": 90 } },
+  "functions": { "api/models.ts": { "maxDuration": 300 }, "api/node.ts": { "maxDuration": 90 }, "api/account.ts": { "maxDuration": 40 } },
   "headers": [
     {
       "source": "/(.*)",

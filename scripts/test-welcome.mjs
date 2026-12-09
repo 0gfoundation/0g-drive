@@ -83,7 +83,7 @@ try {
     check('welcome: tagline is the page’s only h1, with Get started', s.h1.length === 1 && s.h1[0] === TAGLINE && s.cta, JSON.stringify(s))
     check('welcome: no disabled upload box or empty "My drive" before connecting', !s.dropzone && !s.files, JSON.stringify(s))
     await connectExtension(page, page.getByRole('button', { name: 'Get started' }))
-    await page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 120_000 })
+    await page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 120_000 })
     const after = await state(page)
     check('Get started connects; the panel gives way to the drive', !after.welcome && after.dropzone && after.files, JSON.stringify(after))
     await context.close()

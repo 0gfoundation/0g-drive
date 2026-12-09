@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 import { GET as modelsGET } from './api/models'
 import { POST as nodePOST } from './api/node'
+import { GET as accountRelay } from './api/account'
 
 const fsStub = path.resolve(__dirname, 'src/stubs/fs.ts')
 const fsPromisesStub = path.resolve(__dirname, 'src/stubs/fs-promises.ts')
@@ -25,8 +26,9 @@ function send(res: import('node:http').ServerResponse, out: Promise<Response>) {
 }
 
 // /_models/<host>/<path>: the AI worker's fallback route for model files, and
-// /_node/<ip>:<port>: the storage-node relay — the same handlers that run as
-// Vercel functions in production (api/models.ts, api/node.ts)
+// /_node/<ip>:<port>: the storage-node relay, and /_account/…: the account
+// service relay — the same handlers that run as Vercel functions in
+// production (api/models.ts, api/node.ts, api/account.ts)
 const apiRoutes: Connect.NextHandleFunction = (req, res, next) => {
   const ctrl = new AbortController()
   res.on('close', () => ctrl.abort())
@@ -38,6 +40,26 @@ const apiRoutes: Connect.NextHandleFunction = (req, res, next) => {
     const url = `http://localhost/api/models?path=${encodeURIComponent(req.url.slice('/_models/'.length))}`
     const headers = typeof req.headers.range === 'string' ? { range: req.headers.range } : undefined
     return send(res, modelsGET(new Request(url, { headers, signal: ctrl.signal })))
+  }
+  if (req.url?.startsWith('/_account/')) {
+    const url = `http://localhost/api/account?path=${encodeURIComponent(req.url.slice('/_account/'.length))}`
+    const headers = typeof req.headers.authorization === 'string' ? { authorization: req.headers.authorization } : undefined
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () =>
+      send(
+        res,
+        accountRelay(
+          new Request(url, {
+            method: req.method,
+            headers,
+            body: req.method === 'POST' ? Buffer.concat(chunks) : undefined,
+            signal: ctrl.signal,
+          })
+        )
+      )
+    )
+    return
   }
   if (req.url?.startsWith('/_node/')) {
     if (req.method !== 'POST') {

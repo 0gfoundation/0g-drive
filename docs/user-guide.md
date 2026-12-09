@@ -1,10 +1,10 @@
 # 0GDrive user guide
 
-0GDrive is a personal drive — folders, uploads, previews, sharing, trash — that keeps your files on **0G Storage**, a decentralized storage network, instead of a company's servers. Your wallet is your account: there is no sign-up, no password database and no 0GDrive server holding your files. Everything is **encrypted in your browser before it leaves your device**.
+0GDrive is a personal drive — folders, uploads, previews, sharing, trash — that keeps your files on **0G Storage**, a decentralized storage network, instead of a company's servers. Your wallet is your key to the drive, and your **0G Storage account** (signed in with an emailed code) keeps your files and pays for their space: there is no 0GDrive account, no password database and no 0GDrive server holding your files. Everything is **encrypted in your browser before it leaves your device**.
 
 This guide explains how to use each feature and what happens underneath. For the design reasoning see `docs/decisions.md`; for the code, `core/src` (storage, encryption, keys) and `web/src/App.tsx` (the app).
 
-0GDrive runs on **0G Storage V2**. Drives made before V2 (on the earlier storage network) don't open in this version; a V2 drive starts separate and empty.
+0GDrive runs on **0G Storage V2** (release v0.2.0, December 2026). That release replaced the testnet: drives made before it (and before V2) don't open in this version; a drive starts separate and empty.
 
 ## Getting started
 
@@ -12,42 +12,39 @@ This guide explains how to use each feature and what happens underneath. For the
 2. **Connect wallet** (top right, or **Get started** on the welcome screen). With more than one choice (several extensions, or an extension and WalletConnect), choose in the "Choose a wallet" list (the last one you used is at the top). Your drive belongs to the account, not to the wallet app: the same account opens it in any of them. The app then switches the wallet to the 0G network it runs on (currently the **0G Galileo testnet**, chain ID 16602); approve the switch if asked.
 
    Once connected, the app reconnects by itself next time, without a prompt, as long as the wallet still allows this site. The **⌄** next to your address opens **Switch wallet or account** (pick another wallet app, or another account in yours) and **Disconnect** (this device stops reconnecting until you click Connect again). Switching accounts inside your wallet works too: the app starts over in the new account.
-3. **Get some 0G.** Setup needs about **0.2 0G**: a first deposit of 0.1 0G to your drive's storage balance (see below), plus the network fee for that transaction (about 0.1 0G on testnet). On testnet use the faucet linked in the footer ("Get testnet 0G", https://faucet.0g.ai). Your wallet's balance shows in the header.
-4. **Create your drive.** On a new account the banner says "Create your drive." Click **Create my drive**. A random *drive key* is generated in your browser, then your wallet asks for:
+3. **Sign in to 0G Storage.** The banner asks for your email: click **Email me a code**, type the code from the email, then **Continue**. Your files are kept by your account at 0G — the same account in every 0G app — which pays for the space they take. Your wallet needs no 0G: nothing in the drive sends a transaction.
+
+   On the testnet, **0G funds accounts**: until yours is funded, the drive is created but can't store files (the sidebar's **Storage** row says **Stopped**). Click **Copy account id** there and send the id to your 0G contact.
+4. **Create your drive.** If the account has no drive yet, the banner says "Create your drive." Click **Create my drive**. A random *drive key* is generated in your browser, its storage key is registered with your 0G Storage account, then your wallet asks for:
    - **2 signatures of the same message** — the recovery signature. The app checks that your wallet signs it the same way both times: on a new device, that signature is what unlocks your drive.
-   - **1 signature linking your wallet to your drive's storage account**, so the app can find your drive from your wallet address alone.
-   - **1 transaction**: the 0.1 0G first deposit to your storage balance.
+   - **1 signature linking your wallet to your drive**, so the app can tell your drive from anyone else's.
 
-   Recovery and your share key are on from the start; there is nothing else to set up. If setup stops halfway (a closed wallet window, say), the banner says **Finish setup**: it uses the same drive key and doesn't deposit twice.
+   Recovery and your share key are on from the start; there is nothing else to set up. If setup stops halfway (a closed wallet window, or an account not funded yet), the banner says **Finish setup**: it uses the same drive key.
 
-   If your wallet doesn't hold enough 0G, setup says so (with what it holds) before asking for the linking signature.
+   **If your wallet gives a different signature each time** (some smart-contract, passkey, MPC and social-login wallets), the app says so after the first two signatures and offers **Set up with a recovery password instead**: type a password twice (at least 12 characters), then 1 signature. Such a drive opens on another device only with that password or the key file — the app offers the key file as soon as setup ends. A smart-contract wallet that isn't deployed yet is refused before the drive is saved: make one transaction from it first, or use another wallet.
 
-   **If your wallet gives a different signature each time** (some smart-contract, passkey, MPC and social-login wallets), the app says so after the first two signatures and offers **Set up with a recovery password instead**: type a password twice (at least 12 characters), then 1 signature and the deposit. Such a drive opens on another device only with that password or the key file — the app offers the key file as soon as setup ends — and others can't send you files by your address (share links still work). A smart-contract wallet that isn't deployed yet is refused before the deposit: make one transaction from it first, or use another wallet.
-
-If the account already has a drive, the start banner says "This wallet has a drive on 0G." — click **Restore my drive** and sign once (or use the recovery password, or import the key file). Don't create a second drive on an account that already has one.
+If your account already has this wallet's drive, the banner says "This wallet has a drive on 0G." — click **Restore my drive** and sign once (or use the recovery password, or import the key file). One account holds one drive: if it has another wallet's, the banner says so — connect that wallet, or sign in with another email.
 
 ## What it costs, and what asks your wallet
 
-Your drive has its own **storage account**, derived from your drive key. It pays for the space your files take from a **storage balance** you top up from your wallet, and it signs every upload and change itself, in your browser. So after setup, **using the drive asks your wallet for nothing**: no prompt per upload, folder or rename.
+Your drive has its own **storage key**, derived from your drive key and registered with your 0G Storage account. It signs every upload and change itself, in your browser, and the account pays for the space. So after setup, **using the drive asks your wallet for nothing**: no prompt per upload, folder or rename.
 
 | Action | Wallet prompts |
 |---|---|
-| Create your drive | 3 signatures + 1 transaction (the first deposit) |
-| Deposit to your storage balance | 1 transaction |
+| Create your drive | 3 signatures, no transaction (after an email sign-in) |
 | Upload files, new folder, rename, move, trash, restore, delete forever, empty trash, organize moves | nothing |
 | Set or change the recovery password | nothing |
-| Restore your drive on a new device | 1 signature (or the password, or the key file), no transaction |
+| Restore your drive on a new device | an email sign-in, then 1 signature (or the password, or the key file), no transaction |
 | Create a share link | nothing |
-| Open a link encrypted to you | 1 signature the first time on a device, no transaction |
 | Browse, preview, download, search | nothing |
 
-**The storage balance** shows in the sidebar's **Storage** section, with a **Deposit** button (you choose the amount; 1 transaction). Storage is charged as rent for as long as a file is kept — on testnet about 38.9 0G per TB per month, so the first 0.1 0G covers roughly 2.5 GB for a month. An upload holds about a week of its rent up front: if the balance is lower than that, the app offers a deposit before uploading. If the balance runs out, uploads are refused until you deposit; keep it topped up, since the network can eventually reclaim the files of an account that stays unpaid. **Delete forever** (from the trash) deletes the file from 0G Storage and stops its rent; replaced versions of your folder listings are deleted the same way.
+**Your 0G Storage account** shows in the sidebar's **Storage** section: **Active** when it can store files, **Stopped** with the reason when it can't (not funded yet, say), and **Copy account id**. The account pays in USD: on testnet $0.0137 per TB-hour for each of the 5 copies kept (about $0.25 per GB a month), and an upload needs a balance covering a week of everything the account would then hold. While the account is stopped, uploads are refused before anything is sent; an upload refused on the way fails with the reason in words. Keep it funded: an account whose balance stays negative for 2 hours (testnet) may have its files erased. **Delete forever** (from the trash) deletes the file from 0G Storage and stops its cost; replaced versions of your folder listings are deleted the same way.
 
 ## On a phone
 
 Phone browsers have no wallet built in. Two ways in:
 
-- **Connect your wallet app** (WalletConnect): you stay in Safari or Chrome. Pick your wallet app (**MetaMask**, **Trust Wallet**, **Binance Wallet**, **Bitget Wallet**, or copy the connection link into another one); it opens and asks you to connect; come back to the page. Later approvals (a deposit, opening a link encrypted to you) work the same way: a bar says "Approve in …" with a button that opens the wallet app. To come back after approving, tap **◀ Safari** / **◀ Chrome** at the top left of the screen (iPhone) or use the app switcher; your page is where you left it.
+- **Connect your wallet app** (WalletConnect): you stay in Safari or Chrome. Pick your wallet app (**MetaMask**, **Trust Wallet**, **Binance Wallet**, **Bitget Wallet**, or copy the connection link into another one); it opens and asks you to connect; come back to the page. Later approvals (restoring your drive, say) work the same way: a bar says "Approve in …" with a button that opens the wallet app. To come back after approving, tap **◀ Safari** / **◀ Chrome** at the top left of the screen (iPhone) or use the app switcher; your page is where you left it.
 - **Open 0GDrive in a wallet app's own browser**: **MetaMask**, **Trust Wallet**, **OKX Wallet** or **Coinbase Wallet** (or copy the link and open it in another wallet's browser).
 
 With the second way, the wallet app's browser is separate from your phone's browser: your drive opens there as on a new device (connect, then restore it with your wallet or recovery password). Some wallet apps lock or close their browser when you switch apps; you'll then reconnect when you come back.
@@ -57,7 +54,7 @@ With the second way, the wallet app's browser is separate from your phone's brow
 - Drop files on the upload zone ("Drop files here or click to upload"; on phones "Tap to upload files"), or click it to pick files. Files go into the folder you are viewing.
 - **No wallet prompt.** Each file is encrypted on your device and sent to 0G Storage, two at a time; then the folder's listing is saved, so the whole drop appears at once.
 - The **Uploads** list shows each file's state: *queued → preparing → hashing & encrypting / storing segments (with %) → saving to your drive → in your drive ✓*. A connection that drops mid-file is resumed from where it stopped.
-- If your storage balance is low for the files' size, the app offers a deposit first (1 transaction); if the balance runs out during an upload, that file fails with "your storage balance ran out — deposit, then upload it again".
+- If your 0G Storage account is stopped (not funded, say), uploads are refused before anything is sent, with the reason; a file refused during its upload fails with the reason in words (e.g. "Your 0G Storage account has no funds for this yet").
 - You can keep dropping files while an upload runs; they queue and go up next.
 - **A name that's already in the folder** (ignoring upper/lower case, including files still uploading there, or the same name twice in one drop): you're asked first, with a name field for each such file, filled in with “name (1).ext”. **Upload with these names** uploads them under the names in the fields (edit any of them; a name already used there, or given to two files, is refused); **Replace** moves the file already there to the trash (you can restore it) in the same change; **Skip** uploads only the other files; **Cancel** uploads nothing. Two files in a folder never share a name.
 - If some files fail, the others are still added; each failed one shows ✗ with the reason. Keep your local copy and try again.
@@ -83,26 +80,23 @@ Every file gets its own random key; the file is encrypted with it before upload,
 
 ## Preview and download
 
-File buttons show icons only; point at one to see its name. Click a file name to preview it (images, PDFs, text and code up to 2 MB, audio, video; files up to 100 MB), or use the download button (↓). Files are downloaded from storage nodes and decrypted in your browser. In Chrome on iPhone a download opens the share sheet (**Save to Files**, Photos, …); if it doesn't open by itself, tap **Save** on the note that the file is ready. Files of 16 MB or more come from 0G's **hot storage** nodes, which keep them cached and serve them about three times faster; this is paid from your storage balance, about 0.01 0G per GB downloaded on testnet (no wallet prompt). Big uploads are cached there right away, so their first preview is fast too. When your storage balance is under 0.01 0G, or no hot node can serve, files download the free way instead. An HTML file opens as the page it shows (**Source** shows its text): safely — its scripts don’t run, links don’t open and nothing is loaded from the internet. A Markdown file (`.md`) opens formatted — headings, lists, tables, code — under the same rules (images from the internet show as their description); **Source** shows its text. On phones and tablets a PDF opens as scrollable pages with a page counter; for zoom or search, download it. Previewed files are kept on this device **still encrypted**, so the next preview is instant. Thumbnails made by the browser are kept on this device (unencrypted, never uploaded) for speed; clearing the site's data removes them.
+File buttons show icons only; point at one to see its name. Click a file name to preview it (images, PDFs, text and code up to 2 MB, audio, video; files up to 100 MB), or use the download button (↓). Files are downloaded from storage nodes and decrypted in your browser. In Chrome on iPhone a download opens the share sheet (**Save to Files**, Photos, …); if it doesn't open by itself, tap **Save** on the note that the file is ready. Files of 16 MB or more come from 0G's **hot storage** nodes, which keep them cached and serve them about three times faster; this is paid by your 0G Storage account, $0.05 per GB downloaded on testnet (no wallet prompt). Big uploads are cached there right away, so their first preview is fast too. When the account can't pay for it, or no hot node can serve, files download the free way instead. An HTML file opens as the page it shows (**Source** shows its text): safely — its scripts don’t run, links don’t open and nothing is loaded from the internet. A Markdown file (`.md`) opens formatted — headings, lists, tables, code — under the same rules (images from the internet show as their description); **Source** shows its text. On phones and tablets a PDF opens as scrollable pages with a page counter; for zoom or search, download it. Previewed files are kept on this device **still encrypted**, so the next preview is instant. Thumbnails made by the browser are kept on this device (unencrypted, never uploaded) for speed; clearing the site's data removes them.
 
 ## Sharing
 
-Click the share button on a file. Two kinds of link:
+Click the share button on a file, then **Create link**: anyone with the link can download and decrypt that one file. The file's key rides in the part of the URL after `#`, which browsers never send to a server. Treat the link like the file itself. Works for anyone, no wallet needed.
 
-- **Secret link** — anyone with the link can download and decrypt that one file. The file's key rides in the part of the URL after `#`, which browsers never send to a server. Treat the link like the file itself. Works for anyone, no wallet needed.
-- **Encrypted to recipient** — enter the recipient's wallet address; click **Wrap & create link**. The file key is locked to the recipient's published **share key**, so only their wallet can open it: they connect the same wallet, sign once ("Unlock with wallet & download"), no transaction. Someone else opening the link is refused before signing.
+Creating a link stores nothing and needs no approval. A sent link can't be withdrawn on its own (the recipient may already have the file); the link points at the file's data on 0G Storage, so **Delete forever** makes it stop working.
 
-Creating a link stores nothing and needs no approval. A sent link can't be withdrawn on its own (the recipient may already have the file); **Delete forever** stops every link to that file.
-
-The recipient must have a 0GDrive: their share key is published with their drive when they create it. Sharing to an address with no drive is refused ("this address has no 0GDrive yet"), and so is an address whose drive was set up with a recovery password only ("send a share link instead"). A secret link points at the file's data on 0G Storage, so **Delete forever** makes it stop working.
+Sharing to a wallet address (a link only that wallet can open) is off for now: since Storage v0.2.0, the app can't look up someone else's drive from their address.
 
 ## Sidebar sections
 
-The sidebar's **Storage**, **Security** and **On-device AI** sections fold: click a heading (or press Enter on it) to fold or unfold it. A folded heading still shows the gist — your balance, what Security lacks (e.g. “Password not set”, or “All set”), whether on-device AI is on — and this browser remembers which you folded. When the assistant points at something inside a folded section, the section opens first.
+The sidebar's **Storage**, **Security** and **On-device AI** sections fold: click a heading (or press Enter on it) to fold or unfold it. A folded heading still shows the gist — whether your storage account is active, what Security lacks (e.g. “Password not set”, or “All set”), whether on-device AI is on — and this browser remembers which you folded. When the assistant points at something inside a folded section, the section opens first.
 
-## Storage balance
+## Storage account
 
-The **Storage** section at the top of the sidebar shows your storage balance: the 0G that pays for the space your files take (greyed out when it's nearly empty). **Deposit** tops it up from your wallet (1 transaction); your wallet asks you to approve it (the button shows **Approve in wallet…**, then **Depositing…**), and the balance updates by itself once the deposit is on chain (**Updating…** until then, usually a few seconds). The wallet balance at the top of the page updates too, and both are read again every 30 seconds while the page is open, so spending from your wallet elsewhere shows up by itself.
+The **Storage** section at the top of the sidebar shows your 0G Storage account's standing: **Active**, or **Stopped** with the reason (`no_funds`: not funded yet or spent; a budget spent; …), or **Not set up** while the drive's key isn't registered. **Copy account id** copies the id to send 0G for funding (on testnet, 0G funds accounts; there is no top-up page yet). The app doesn't show the balance itself: only the account's owner, signed in, can read it. The standing and your wallet's balance are read again every 30 seconds while the page is open.
 
 ## Security: recovery, password, share key, key file
 
@@ -110,12 +104,12 @@ The **Security** section of the sidebar shows:
 
 | Row | Meaning | Action |
 |---|---|---|
-| **Recovery** | Your drive key, locked to your wallet's recovery signature and kept with your drive on 0G Storage. On a new device: connect wallet → **Restore my drive** → sign once. **Password only** for a drive set up with a recovery password instead. | — (on from setup) |
+| **Recovery** | Your drive key, locked to your wallet's recovery signature and kept with your drive on 0G Storage. On a new device: connect wallet → sign in by email → **Restore my drive** → sign once. **Password only** for a drive set up with a recovery password instead. | — (on from setup) |
 | **Password** | A second lock on the drive key, for when you lose the wallet. | **Set** / **Change** (no wallet prompt) |
-| **Share key** | The public key others use for "Encrypted to recipient" links to you. **Not published** for a password-only drive. | — (published at setup) |
+| **Share key** | The public key for links encrypted to your wallet (off for now). **Not published** for a password-only drive. | — (published at setup) |
 | **Key file** | A copy of your drive key to keep offline. | **Export** |
 
-The locked copies of your drive key live in your drive's **card**: a small public record at the start of your drive's root file, with your wallet address, your storage account, your wallet's linking signature and your share key. It's public so a new device can find and unlock your drive; without your wallet's signature, the password or the key file, it's only encrypted bytes.
+The locked copies of your drive key live in your drive's **card**: a small public record at the start of your drive's root file, with your wallet address, your drive's storage key, your wallet's linking signature and your share key. It's readable by any key of your 0G Storage account, so a new device signed in to it can find and unlock your drive; without your wallet's signature, the password or the key file, it's only encrypted bytes.
 
 ### Recovery password
 
@@ -123,7 +117,7 @@ The locked copies of your drive key live in your drive's **card**: a small publi
 
 ### Lost your wallet?
 
-On the start screen (no wallet connected): **Lost access to your wallet? → Open your drive with its recovery password**. Enter the drive's wallet address and the recovery password. The drive opens **read-only**: you can browse, preview, download and share files, but not upload or change anything (that needs the wallet). The drive key is kept in memory only — nothing is saved on that device; **Exit** closes it. Export the key file from the sidebar if you want a copy. This works only if a password was set before the wallet was lost.
+On the start screen (no wallet connected): **Lost access to your wallet? → Open your drive with its recovery password**. Sign in to 0G Storage with your email, then enter the drive's wallet address and the recovery password. The drive opens **read-only**: you can browse, preview, download and share files, but not upload or change anything (that needs the wallet). The drive key is kept in memory only — nothing is saved on that device; **Exit** closes it. Export the key file from the sidebar if you want a copy. This works only if a password was set before the wallet was lost.
 
 ### Key file
 
@@ -133,8 +127,9 @@ On the start screen (no wallet connected): **Lost access to your wallet? → Ope
 
 - *I lose my wallet, no password, no key file* — the drive cannot be opened. There is no reset: 0GDrive has no server that knows your keys.
 - *Someone gets my key file / drive key* — they can read every file uploaded so far, permanently (the encrypted data is public and immutable).
-- *I clear my browser data* — connect the wallet and **Restore my drive** (one signature), or use the recovery password or the key file.
-- *My storage balance runs out* — uploads are refused until you deposit; deposit promptly, as the network can eventually reclaim the files of an account that stays unpaid.
+- *I clear my browser data* — connect the wallet, sign in by email and **Restore my drive** (one signature), or use the recovery password or the key file.
+- *I lose access to my email* — a device that still has your drive key keeps working. A new device needs the email sign-in to find the drive, or the key file.
+- *My storage account runs out* — uploads are refused until it's funded again; fund it promptly, as an account whose balance stays negative may have its files erased (after 2 hours on testnet).
 
 ## Search and organize (on-device AI)
 
@@ -170,22 +165,21 @@ The assistant answers questions about 0GDrive and 0G. It runs in a separate, iso
 
 ## How it works underneath
 
-- **0G Storage V2** stores files through a relayer (`https://galileo-storage-v2-relayer.0g.ai` on testnet): each upload is signed by your drive's storage account (an EIP-712 statement, in your browser), sent in parts, and identified by its *data hash*. Rent is charged from the account's storage balance in the PaymentVault contract, which your wallet tops up with deposits. Deleting a file stops its rent.
+- **0G Storage V2** stores files through a relayer (`https://galileo-storage-v2-relayer.0g.ai` on testnet): each upload is signed by your drive's storage key (an EIP-712 statement, in your browser), sent in parts, and identified by its *data hash*. The key is registered with your account at the **0G account service** (signed in by an emailed code, through the drive's own relay, `/_account`, as that service doesn't answer web pages directly); the account owns the files and pays for them. Deleting a file stops its cost.
 - **Drive structure** lives in small encrypted *listing* files: one for the folder list, one per folder with its file records (name, size, data hash, the file's locked key, search entry), one for trash. A **root** file names the current version of every listing; each change uploads the new listings, then a new root, and the replaced ones are deleted one change later.
-- **Finding your drive** needs no server. On a new device: the wallet's deposits to the PaymentVault (on chain) name the storage accounts it funded; the newest file starting with the root marker in such an account is the root, and its public **card** — signed by your wallet — confirms it's your drive and holds the locked drive key. Unlock it (signature, password or key file), and the rest of the root decrypts. A device that already has your drive key finds the root from it directly.
-- **Encryption**: per-file AES-256 keys; file keys locked under your drive key; the drive key locked under a key derived from a fixed wallet signature (HKDF) and optionally your password (PBKDF2, 600k rounds). The storage account is derived from the drive key, and the share key from the wallet signature; neither leads back to the key it came from.
-- **Network**: 0G Galileo testnet (chain 16602, RPC https://evmrpc-testnet.0g.ai); storage on 0G Storage V2 through its testnet relayer.
+- **Finding your drive** needs no 0GDrive server. On a new device: the email sign-in registers a short-lived *session key* (an hour) with your account, which lists the account's files; the newest file starting with the root marker whose **card** is signed by your wallet is your drive's root, and the card holds the locked drive key. Unlock it (signature, password or key file), and the rest of the root decrypts. A device that already has your drive key lists the account with its storage key directly, with no sign-in.
+- **Encryption**: per-file AES-256 keys; file keys locked under your drive key; the drive key locked under a key derived from a fixed wallet signature (HKDF) and optionally your password (PBKDF2, 600k rounds). The storage key is derived from the drive key, and the share key from the wallet signature; neither leads back to the key it came from.
+- **Network**: 0G Galileo testnet (chain 16602, RPC https://evmrpc-testnet.0g.ai); storage on 0G Storage V2 (v0.2.0) through its testnet relayer; accounts at https://galileo-account-server.0g.ai.
 
 ## Troubleshooting
 
-- **"Looking for your drive…" for long** — the app reads your wallet's storage deposits on chain; slow or failed. If it says it couldn't check, use **Retry**. Never create a new drive while this is unknown.
-- **"Your wallet doesn't have enough 0G for the deposit and its network fee"** — add 0G to the wallet (testnet faucet), then try again.
-- **"The deposit was sent but couldn't be confirmed"** — the transaction may still go through: check the Storage row before depositing again.
-- **An upload fails with "your storage balance ran out"** — deposit (Storage row), then upload the file again.
+- **"Looking for your drive…" for long** — the app lists your 0G Storage account; slow or failed. If it says it couldn't check, use **Retry**. Never create a new drive while this is unknown.
+- **No sign-in email** — check spam; **Use another email** goes back to the address field. A wrong or old code says so; too many tries asks you to wait a few minutes.
+- **"Your 0G Storage account has no funds for this yet"**, or Storage says **Stopped (no_funds)** — on testnet, send your account id (**Copy account id**) to your 0G contact; once funded, upload again (or **Finish setup**).
+- **"This email's 0G Storage account has another wallet's drive"** — one account holds one drive: connect that wallet, or sign in with another email.
 - **"Models failed to load (…)"** next to Smart search — the reason is in brackets (also in Activity). *Not enough memory on this device* is common on phones and in wallet apps' browsers: smart search needs about 1 GB there; search keeps matching file names. *Couldn't download the models* — check the connection and retry from the search box.
 - **A change didn't happen** — the page closed before it was saved; do it again.
 - **A file disappeared after refresh** — another device may have changed the drive; the view updates by itself within about 30 seconds, or click ⟳ Sync.
 - **"The drive key on this device belongs to a different drive"** — restore this wallet's drive with the banner below it.
 - **Phone: stuck at "Reconnecting…" / "Connecting…", or "WalletConnect didn't start"** — what WalletConnect saved in this browser can get stuck. Tap **Start a new connection** (it clears only that, not your drive), then connect your wallet app again. Adding `?debug=wc` to the address shows WalletConnect's log on the page, for a screenshot when reporting a problem.
-- **Recipient can't open an encrypted link** — they must connect the exact wallet address the link was made for.
-- **A link says it's from the old network** — it was made before V2; that file isn't on V2.
+- **A link says it's from the old network, or the file isn't found** — it was made before V2, or before Storage v0.2.0 replaced the testnet; that file is gone.

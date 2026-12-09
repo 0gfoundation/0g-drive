@@ -9,8 +9,8 @@
 //   the content policy first; the link doesn't navigate; Source shows the
 //   original text; at 390 px the page fits, and the wide table and code
 //   block scroll inside themselves.
-// Makes a V2 drive on a FRESH key funded from .env's test wallet (the setup
-// deposit and gas); the drive's files are deleted and the wallet refunded
+// Makes a V2 drive on a FRESH key funded from .env's test wallet (the drive in
+// the test account); the drive's files are deleted and the wallet refunded
 // at the end. Usage: node scripts/test-markdown-preview.mjs [http://localhost:5173]
 import { chromium } from 'playwright'
 import { connectExtension } from './lib/connect.mjs'
@@ -20,6 +20,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -42,7 +43,7 @@ async function deleteDriveFiles(masterKeyHex) {
   if (!masterKeyHex) return
   const account = deriveStorageKey(hexToBytes(masterKeyHex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   console.log(`${at()} deleted the drive's ${files.length} files`)
 }
@@ -50,6 +51,7 @@ async function deleteDriveFiles(masterKeyHex) {
 /** A context with `wallet` injected. */
 async function openPage(contextOpts, wallet) {
   const context = await browser.newContext({ ...contextOpts, acceptDownloads: true })
+  await mockAccountService(context)
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -162,8 +164,8 @@ try {
   const leaked = () => attempts.filter((r) => !blocked.has(r)).map((r) => r.url())
   await page.goto(base)
   await connectExtension(page)
-  // setup: 3 signatures and the storage deposit (one transaction)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  // setup: an email sign-in to 0G Storage, then 3 signatures
+  await createDrive(page)
   await page.getByRole('button', { name: /New folder/ }).first().waitFor({ timeout: 5 * 60_000 })
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
   await page.setInputFiles('.dropzone input[type=file]', [{ name: 'trip notes.md', mimeType: '', buffer: Buffer.from(md) }])
@@ -277,6 +279,7 @@ try {
 } finally {
   await browser.close()
   await deleteDriveFiles(masterKeyHex)
+  await revokeTestKeys()
   await refund(wallet, funder.address)
 }
 console.log(failed ? `${failed} FAILED` : 'MARKDOWN PREVIEW TEST PASSED ✓')

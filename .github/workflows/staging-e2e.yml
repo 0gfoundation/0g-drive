@@ -1,8 +1,11 @@
 # End-to-end tests against the live staging site (drive-staging.0g.ai, which
 # Vercel deploys from main), in headless Chromium. Each suite funds a
 # throwaway wallet from the TEST_WALLET_KEY secret (testnet 0G) and returns
-# what's left at the end. The assistant suite also pays the 0G Router with
-# ZG_ROUTER_API_KEY (~0.5 0G per run), so it runs weekly or when asked.
+# what's left at the end. Drives are stored in the test account at the 0G
+# account service (ZG_ACCOUNT_*: made by scripts/v2-account.mjs, funded by
+# 0G); each run registers its keys there and revokes them. The assistant
+# suite also pays the 0G Router with ZG_ROUTER_API_KEY (~0.5 0G per run), so
+# it runs weekly or when asked.
 name: Staging E2E
 on:
   schedule:
@@ -38,7 +41,12 @@ jobs:
         env:
           TEST_WALLET_KEY: ${{ secrets.TEST_WALLET_KEY }}
           ZG_ROUTER_API_KEY: ${{ secrets.ZG_ROUTER_API_KEY }}
-        run: printf 'PRIVATE_KEY=%s\nZG_ROUTER_API_KEY=%s\n' "$TEST_WALLET_KEY" "$ZG_ROUTER_API_KEY" > .env
+          ZG_ACCOUNT_MGMT_KEY: ${{ secrets.ZG_ACCOUNT_MGMT_KEY }}
+          ZG_ACCOUNT_ID: ${{ secrets.ZG_ACCOUNT_ID }}
+          ZG_ACCOUNT_PRINCIPAL: ${{ secrets.ZG_ACCOUNT_PRINCIPAL }}
+        run: >-
+          printf 'PRIVATE_KEY=%s\nZG_ROUTER_API_KEY=%s\nZG_ACCOUNT_MGMT_KEY=%s\nZG_ACCOUNT_ID=%s\nZG_ACCOUNT_PRINCIPAL=%s\n'
+          "$TEST_WALLET_KEY" "$ZG_ROUTER_API_KEY" "$ZG_ACCOUNT_MGMT_KEY" "$ZG_ACCOUNT_ID" "$ZG_ACCOUNT_PRINCIPAL" > .env
       - run: node scripts/test-browser-e2e.mjs "$STAGING_URL"
       - run: node scripts/test-password-recovery.mjs "$STAGING_URL"
       - if: github.event.schedule == '0 4 * * 1' || inputs.assistant

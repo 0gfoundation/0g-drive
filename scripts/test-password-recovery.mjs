@@ -20,6 +20,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles, signInByEmail } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -47,6 +48,7 @@ const prompts = { tx: 0, sign: 0 }
 
 async function openWithWallet() {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  await mockAccountService(context)
   const page = await context.newPage()
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   await page.exposeFunction('__eth', async (method, params) => {
@@ -131,7 +133,7 @@ try {
   const { context, page } = await openWithWallet()
   await page.goto(base)
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
   await page.setInputFiles('.dropzone input[type=file]', [
@@ -212,10 +214,12 @@ try {
 
   // ── no wallet at all: open read-only ──
   const ro = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  await mockAccountService(ro)
   const p2 = await ro.newPage()
   p2.on('pageerror', (e) => errors.push(`ro pageerror: ${e.message}`))
   await p2.goto(base)
   await p2.getByRole('button', { name: 'Open your drive with its recovery password' }).click()
+  await signInByEmail(p2)
   await p2.fill('input[placeholder^="drive\'s wallet address"]', wallet.address)
   const tryPw = async (pw) => {
     await p2.fill('.lost-wallet input[type=password]', pw)
@@ -254,14 +258,16 @@ try {
 
   // ── an address without a drive ──
   const none = await browser.newContext()
+  await mockAccountService(none)
   const p3 = await none.newPage()
   await p3.goto(base)
   await p3.getByRole('button', { name: 'Open your drive with its recovery password' }).click()
+  await signInByEmail(p3)
   await p3.fill('input[placeholder^="drive\'s wallet address"]', ethers.Wallet.createRandom().address)
   await p3.fill('.lost-wallet input[type=password]', PW2)
   await p3.getByRole('button', { name: 'Open drive' }).click()
   const noneErr = await p3.locator('.lost-wallet .error-text').textContent({ timeout: 2 * 60_000 })
-  check('address without a drive: clear error', /No drive found for this address/.test(noneErr), noneErr)
+  check('address without a drive: clear error', /No drive of this address/.test(noneErr), noneErr)
   await none.close()
 } catch (err) {
   check('run completed', false, err.message.split('\n')[0])
@@ -276,9 +282,10 @@ try {
     // stop paying for the test drive
     const account = deriveStorageKey(hexToBytes(masterKeyHex))
     const relayer = new RelayerClient(V2_TESTNET)
-    const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+    const files = await runFiles(relayer, account)
     for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
     step(`deleted the drive's ${files.length} files`)
   }
+  await revokeTestKeys()
   await refund(wallet, funder.address)
 }

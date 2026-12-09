@@ -1,66 +1,112 @@
 // The drive on 0G Storage V2 (docs/decisions.md D18, D19): the relayer,
 // the wallet's drive account and its card, setup, and reads that need no
 // account (share links). The app keeps no V1 drive code.
+// The drive on 0G Storage V2 (docs/decisions.md D18, D19, D48): the relayer,
+// the user's account at the 0G account service and the drive's storage key
+// in it, the drive's card, setup, and reads that need no account (share
+// links). The app keeps no V1 drive code.
 import {
+  AccountService,
+  AccountServiceError,
   RelayerClient,
   RelayerError,
   V2Backend,
   V2_TESTNET,
   UnstableSignatureError,
-  depositForUser,
   deriveStorageKey,
   downloadV2,
-  findDrive,
   findDriveByKey,
+  findDriveIn,
   makeCard,
   signBinding,
   signForKeys,
-  storageBalance,
   unlockCardByPassword,
   unlockCardBySignature,
   verifyCard,
   type AccountCard,
-  type DepositCache,
   type DownloadOpts,
+  type ServiceAccount,
+  type Standing,
 } from '@0gdrive/core'
 
 export const V2 = V2_TESTNET
 export const relayer = new RelayerClient(V2)
 /** what records stored on V2 say they're on */
 export const V2_RECORD_NETWORK = 'testnet:v2'
-/** the first deposit at setup (an upload needs about a week of rent up front) */
-export const FIRST_DEPOSIT = '0.1'
+/** the account service, through the drive's relay (it answers no CORS: web/api/account.ts) */
+const accountService = new AccountService('/_account')
+/** how long a session key that finds the drive on a new device lives */
+const FIND_KEY_TTL_S = 3600
 
-/** The wallet's scanned deposits, kept so a page load only scans new blocks. */
-function depositCacheFor(address: string): DepositCache {
-  const key = `0gdrive:v2deposits:${address.toLowerCase()}`
-  return {
-    load() {
-      try {
-        const raw = localStorage.getItem(key)
-        return raw ? JSON.parse(raw) : null
-      } catch {
-        return null
-      }
-    },
-    save(value) {
-      try {
-        localStorage.setItem(key, JSON.stringify(value))
-      } catch {
-        // best effort
-      }
-    },
+/** Signed in to the 0G account service by an emailed code: the user's personal account. */
+export interface StorageSignIn {
+  email: string
+  service: AccountService
+  account: ServiceAccount
+  /** a session key of the account, made when first needed: it lists the account's files */
+  finder?: Promise<import('ethers').Wallet>
+}
+
+/** Mail a sign-in code. */
+export function sendCode(email: string) {
+  return accountService.emailStart(email.trim())
+}
+
+/** Sign in with the mailed code (the first sign-in makes the account). */
+export async function signIn(email: string, code: string): Promise<StorageSignIn> {
+  const { session } = await accountService.emailVerify(email.trim(), code.trim())
+  const service = accountService.with(session)
+  return { email: email.trim(), service, account: await service.personalAccount() }
+}
+
+/** The sign-in's session key (a throwaway key, registered once per sign-in). */
+function finder(s: StorageSignIn) {
+  s.finder ??= (async () => {
+    const { Wallet } = await import('ethers')
+    const key = Wallet.createRandom()
+    await s.service.registerSessionKey(key, s.account.id, s.account.principal_id, FIND_KEY_TTL_S)
+    return key as unknown as import('ethers').Wallet
+  })()
+  s.finder.catch(() => (s.finder = undefined))
+  return s.finder
+}
+
+/** The wallet's drive in the signed-in account: found, another wallet's, or null (none yet). */
+export async function lookupDriveIn(s: StorageSignIn, address: string) {
+  return findDriveIn(V2, relayer, await finder(s), address)
+}
+
+/** The wallet's drive from the drive key on this device, or null (none yet: setup unfinished). */
+export function lookupDriveByKey(address: string, masterKey: Uint8Array) {
+  return findDriveByKey(V2, relayer, address, masterKey)
+}
+
+/**
+ * Register the drive's storage key (from the drive key) in the signed-in
+ * account: what it stores is the account's, and the account pays. Once,
+ * ever: a key registered already (an interrupted setup) is left as it is.
+ */
+export async function registerDriveKey(s: StorageSignIn, masterKey: Uint8Array): Promise<void> {
+  try {
+    await s.service.registerStorageKey(deriveStorageKey(masterKey), s.account.id, s.account.principal_id)
+  } catch (err) {
+    if (!(err instanceof AccountServiceError && err.code === 'key_taken')) throw err
   }
 }
 
-/** The wallet's drive on V2 (its account and card), or null when it has none. */
-export function lookupDrive(address: string, ownWallet = true) {
-  return findDrive(V2, relayer, address, ownWallet ? depositCacheFor(address) : undefined)
+/** The drive key's standing (serve, or stop and why), or null when it isn't registered yet. */
+export async function standingOf(masterKey: Uint8Array): Promise<Standing | null> {
+  try {
+    return await relayer.standing(deriveStorageKey(masterKey))
+  } catch (err) {
+    if (err instanceof RelayerError && err.status === 401) return null
+    throw err
+  }
 }
 
-/** The wallet's drive from the drive key on this device (no deposit scan), or null. */
-export function lookupDriveByKey(address: string, masterKey: Uint8Array) {
-  return findDriveByKey(V2, relayer, address, masterKey)
+/** The relayer refused because the drive's storage key isn't registered (setup unfinished on this account). */
+export function isUnregistered(err: unknown): boolean {
+  return err instanceof RelayerError && err.status === 401 && /key_unknown|key_revoked/.test(err.accountReason ?? err.reason ?? '')
 }
 
 /** Does this drive key belong to that drive? */
@@ -72,111 +118,37 @@ export function backendFor(masterKey: Uint8Array, card?: AccountCard | null) {
   return new V2Backend(relayer, deriveStorageKey(masterKey), masterKey, card ? { card } : {})
 }
 
-export const balanceOf = (masterKey: Uint8Array) => storageBalance(V2, deriveStorageKey(masterKey).address)
+type Signer = Parameters<typeof signBinding>[0] & Parameters<typeof signForKeys>[0]
 
-/** A deposit the wallet couldn't make or refused, in words (ethers' own message carries the whole transaction). */
-export class DepositError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'DepositError'
-  }
-}
-
-const fmt0G = async (wei: bigint) => `${(await import('ethers')).formatEther(wei)} 0G`
-
-async function walletBalance(signer: Parameters<typeof depositForUser>[1]): Promise<bigint | null> {
+/** The drive's first root, carrying its card; a refusal in words (not funded, …). */
+async function saveFirstRoot(masterKey: Uint8Array, card: AccountCard) {
   try {
-    return (await signer.provider?.getBalance(await signer.getAddress())) ?? null
-  } catch {
-    return null
-  }
-}
-
-async function tooLittle(signer: Parameters<typeof depositForUser>[1], amount: bigint): Promise<DepositError> {
-  const balance = await walletBalance(signer)
-  return new DepositError(
-    `Your wallet doesn’t have enough 0G for the ${await fmt0G(amount)} deposit and its network fee` +
-      (balance === null ? '' : ` (it has ${await fmt0G(balance)})`) +
-      '. Add 0G to this wallet, then try again.'
-  )
-}
-
-/** Before setup asks for more signatures: a wallet holding less than the deposit can't finish it. */
-async function checkCanDeposit(signer: Parameters<typeof depositForUser>[1], amount: bigint) {
-  const balance = await walletBalance(signer)
-  if (balance !== null && balance < amount) throw await tooLittle(signer, amount)
-}
-
-/** The vault deposit from the wallet (one transaction), its wallet errors in words. */
-async function depositFromWallet(signer: Parameters<typeof depositForUser>[1], account: string, amount: bigint, onSent?: () => void) {
-  try {
-    return await depositForUser(V2, signer, account, amount, onSent)
+    await backendFor(masterKey, card).saveCard(card)
   } catch (err) {
-    const { isError } = await import('ethers')
-    const msg = String((err as Error)?.message ?? err)
-    if (isError(err, 'INSUFFICIENT_FUNDS') || /insufficient funds/i.test(msg)) throw await tooLittle(signer, amount)
-    if (isError(err, 'ACTION_REJECTED') || /user (rejected|denied)/i.test(msg)) throw new DepositError('The deposit was rejected in your wallet.')
-    throw err
-  }
-}
-
-/** Fund the drive's storage account from the wallet (one transaction); `onSent` once the wallet has approved it. */
-export function deposit(signer: Parameters<typeof depositForUser>[1], masterKey: Uint8Array, amount: bigint, onSent?: () => void) {
-  return depositFromWallet(signer, deriveStorageKey(masterKey).address, amount, onSent)
-}
-
-type Signer = Parameters<typeof depositForUser>[1] & { signMessage(message: string): Promise<string> }
-
-/** How long the relayer may take to see the first deposit before setup gives up. */
-const RELAYER_SEES_DEPOSIT_MS = 90_000
-
-/**
- * The drive's first root, right after its first deposit. The relayer checks
- * the balance through its own view of the chain, which can still be from
- * before the deposit ("have 0 wei"), so a shortfall then is tried again for
- * a while instead of failing the setup.
- */
-async function saveFirstRoot(masterKey: Uint8Array, card: AccountCard, deposited: boolean, onStep: (step: string) => void) {
-  const deadline = Date.now() + RELAYER_SEES_DEPOSIT_MS
-  for (;;) {
-    try {
-      return await backendFor(masterKey, card).saveCard(card)
-    } catch (err) {
-      if (!deposited || !isShortfall(err) || Date.now() > deadline) throw err
-      onStep('Waiting for 0G Storage to see your deposit…')
-      await new Promise((r) => setTimeout(r, 3000))
-    }
+    throw new Error(storageRefusal(err) ?? (err as Error).message)
   }
 }
 
 /**
- * Set up a drive for this key: the recovery signature (twice: the wallet
- * must sign it the same way), the signature linking the wallet to the
- * storage account, the first deposit (skipped when the account already
- * has a balance: a setup interrupted after it), then the first root,
- * carrying the card.
+ * Set up a drive for this key, its storage key registered already
+ * (registerDriveKey): the recovery signature (twice: the wallet must sign
+ * it the same way), the signature linking the wallet to the storage key,
+ * then the first root, carrying the card.
  */
 export async function setupDrive(
   signer: Signer,
   address: string,
   masterKey: Uint8Array,
-  firstDeposit: bigint,
   onStep: (step: string) => void
 ): Promise<AccountCard> {
   const account = deriveStorageKey(masterKey).address
   onStep('Waiting for signature (1 of 3)…')
   const { recoveryKey, shareKey } = await signForKeys(signer, address, true)
-  const needsDeposit = (await storageBalance(V2, account)) === 0n
-  if (needsDeposit) await checkCanDeposit(signer, firstDeposit)
   onStep('Waiting for signature (3 of 3)…')
   const binding = await signBinding(signer, address, account)
-  if (needsDeposit) {
-    onStep('Approve the deposit in your wallet…')
-    await depositFromWallet(signer, account, firstDeposit)
-  }
   onStep('Saving your drive…')
   const card = await makeCard({ wallet: address, account, binding, masterKey, recoveryKey, shareKey: shareKey.pubKey })
-  await saveFirstRoot(masterKey, card, needsDeposit, onStep)
+  await saveFirstRoot(masterKey, card)
   return card
 }
 
@@ -184,21 +156,18 @@ export async function setupDrive(
  * Set up a drive whose key is recoverable only by password (and key file):
  * for wallets whose signatures change from one signing to the next, which
  * can't hold a signature-locked key. One signature (the link from the
- * wallet to the storage account, checked the way finding the drive checks
- * it: a smart account not yet deployed is refused here, before the
- * deposit), then the first deposit and the first root. No share key.
+ * wallet to the storage key, checked the way finding the drive checks it:
+ * a smart account not yet deployed is refused here, before the first
+ * root), then the first root. No share key.
  */
 export async function setupDriveWithPassword(
   signer: Signer,
   address: string,
   masterKey: Uint8Array,
   password: string,
-  firstDeposit: bigint,
   onStep: (step: string) => void
 ): Promise<AccountCard> {
   const account = deriveStorageKey(masterKey).address
-  const needsDeposit = (await storageBalance(V2, account)) === 0n
-  if (needsDeposit) await checkCanDeposit(signer, firstDeposit)
   onStep('Waiting for signature…')
   const binding = await signBinding(signer, address, account)
   const draft = { v: 1, wallet: address.toLowerCase(), account: account.toLowerCase(), binding }
@@ -208,13 +177,9 @@ export async function setupDriveWithPassword(
         'so this wallet couldn’t find its drive again. Your drive was not created. Make one transaction from this wallet first, or use a different wallet.'
     )
   }
-  if (needsDeposit) {
-    onStep('Approve the deposit in your wallet…')
-    await depositFromWallet(signer, account, firstDeposit)
-  }
   onStep('Saving your drive…')
   const card = await makeCard({ wallet: address, account, binding, masterKey, password })
-  await saveFirstRoot(masterKey, card, needsDeposit, onStep)
+  await saveFirstRoot(masterKey, card)
   return card
 }
 
@@ -247,20 +212,35 @@ export function readV2(rootHashes: string[], opts?: DownloadOpts) {
   return downloadV2(relayer, rootHashes, opts)
 }
 
-/**
- * What an upload needs in the storage balance before it starts: about a
- * week of rent (testnet: ~38.9 0G per TB per month), doubled for margin.
- * The relayer has the final word (PAYER_SHORTFALL).
- */
-export function uploadNeed(bytes: number): bigint {
-  const weiPerByteWeek = ((38.9e18 / 1e12) * 7) / 30
-  return BigInt(Math.ceil(bytes * weiPerByteWeek * 2))
+/** The account refused for money (not funded, its 7 days of runway, a budget): status 402. */
+export function isShortfall(err: unknown): boolean {
+  return err instanceof RelayerError && err.status === 402
 }
 
-/** The relayer refused for lack of storage balance. */
-export function isShortfall(err: unknown): boolean {
-  if (err instanceof RelayerError) return err.reason === 'PAYER_SHORTFALL' || err.status === 402
-  return /PAYER_SHORTFALL/.test(String((err as Error)?.message ?? err))
+/**
+ * A refusal of the user's 0G Storage account in words (core's RelayerError
+ * with reason ACCOUNT), or null when it is something else.
+ */
+export function storageRefusal(err: unknown): string | null {
+  if (!(err instanceof RelayerError) || !err.accountReason) return null
+  switch (err.accountReason) {
+    case 'no_funds':
+    case 'runway':
+      return 'Your 0G Storage account has no funds for this yet. On the testnet, 0G funds accounts: send them your account id (Storage, in the sidebar).'
+    case 'email_required':
+      return 'Your 0G Storage account needs an email login before it can store files.'
+    case 'key_unknown':
+    case 'key_revoked':
+      return 'This drive’s storage key isn’t registered with your 0G Storage account. Sign in with your email to register it.'
+    case 'account_budget':
+    case 'principal_budget':
+    case 'key_budget':
+      return 'Your 0G Storage account’s budget is spent for now.'
+    case 'limit_stored_bytes':
+      return 'Your 0G Storage account is at its storage limit.'
+    default:
+      return `0G Storage refused this (${err.accountReason}).`
+  }
 }
 
 export { UnstableSignatureError }

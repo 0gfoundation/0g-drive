@@ -4,7 +4,7 @@ import { decryptDownloaded } from './storage.js'
 import { hexToBytes } from './keystore.js'
 import type { DownloadOpts, DownloadResult, EncryptionInput, FileMeta } from './types.js'
 import type { DriveBackend, FileUpload, ManifestWrite, StoredRef, UploadFilesOpts, UploadFilesResult } from './backend.js'
-import { HotUnavailable, RelayerClient, RelayerError, type ByteSource } from './v2relayer.js'
+import { HotUnavailable, RelayerClient, RelayerError, type ByteSource, type StatementSigner } from './v2relayer.js'
 
 /**
  * The drive's current listings: which stored version of each, by key. A
@@ -123,25 +123,37 @@ function parseCard(bytes: Uint8Array): unknown {
 }
 
 /**
- * The card stored with an account's newest root (public: no key needed),
- * or null when the account has no root. Pages through the whole listing:
- * a root buried under files whose change never stored is still found.
+ * The newest root's card in the signer's account that `accept` takes (no
+ * `accept`: the newest card), or else the newest card seen, so the caller
+ * can say whose drive the account holds; null when the account has no
+ * root. Listing needs a key of the account (a session key, on a new
+ * device); the cards themselves are public. Pages through the whole
+ * listing: a root buried under files whose change never stored is still found.
  */
-export async function readAccountCard(relayer: RelayerClient, account: string): Promise<unknown> {
+export async function readAccountCard(
+  relayer: RelayerClient,
+  signer: StatementSigner,
+  accept?: (card: unknown) => boolean | Promise<boolean>
+): Promise<unknown> {
   let before: string | undefined
+  let newest: unknown = null
   for (;;) {
-    const page = await relayer.list(account, { limit: 100, before })
-    // the newest file with the magic: the newest file alone first (the root,
+    const page = await relayer.list(signer, { limit: 100, before })
+    // roots by their first bytes: the newest file alone first (the root,
     // almost always: every change stores it last), then a few at a time
     const files = page.files.filter((f) => f.fileSize >= PREFIX_BYTES)
     for (let i = 0; i < files.length; ) {
       const batch = files.slice(i, i + (before === undefined && i === 0 ? 1 : CARD_LOOKAHEAD))
       i += batch.length
       const lengths = await Promise.all(batch.map(async (f) => cardLength(await relayer.head(strip0x(f.dataHash), PREFIX_BYTES))))
-      const at = lengths.findIndex((n) => n !== null)
-      if (at >= 0) return parseCard((await relayer.head(strip0x(batch[at].dataHash), PREFIX_BYTES + lengths[at]!)).subarray(PREFIX_BYTES))
+      for (let at = 0; at < batch.length; at++) {
+        if (lengths[at] === null) continue
+        const card = parseCard((await relayer.head(strip0x(batch[at].dataHash), PREFIX_BYTES + lengths[at]!)).subarray(PREFIX_BYTES))
+        if (!accept || (await accept(card))) return card
+        newest ??= card
+      }
     }
-    if (!page.next || page.files.length === 0) return null
+    if (!page.next || page.files.length === 0) return newest
     before = page.next
   }
 }
@@ -263,13 +275,14 @@ export class V2Backend implements DriveBackend {
   private async findRoot(): Promise<FoundRoot | null> {
     let before: string | undefined
     for (;;) {
-      const page = await this.relayer.list(this.account.address, { limit: 100, before })
+      const page = await this.relayer.list(this.account, { limit: 100, before })
       for (const f of page.files) {
         const hash = strip0x(f.dataHash)
         if (this.current?.hash === hash) return this.current
         if (this.notRoots.has(hash)) continue
         if (f.fileSize > PREFIX_BYTES && cardLength(await this.relayer.head(hash, PREFIX_BYTES)) !== null) {
-          return { ...(await this.readRoot(hash, f.fileSize)), hash }
+          const found = await this.readRoot(hash, f.fileSize)
+          if (found) return { ...found, hash }
         }
         this.notRoots.add(hash)
       }
@@ -278,17 +291,26 @@ export class V2Backend implements DriveBackend {
     }
   }
 
-  private async readRoot(hash: string, size: number): Promise<{ root: Root; card: unknown }> {
+  /**
+   * A root and its card, or null when it is another drive's: an account
+   * (a person's, at the account service) may hold more than one drive's
+   * files, each found by the storage key its card names.
+   */
+  private async readRoot(hash: string, size: number): Promise<{ root: Root; card: unknown } | null> {
     const { blob } = await this.relayer.download(hash, { size })
     const bytes = new Uint8Array(await blob.arrayBuffer())
     const n = cardLength(bytes)!
+    const card = parseCard(bytes.subarray(PREFIX_BYTES, PREFIX_BYTES + n))
+    const named = (card as { account?: unknown } | null)?.account
+    if (typeof named === 'string' && named !== this.account.address.toLowerCase()) return null
     // the magic is public, so anyone can find the root; only the drive key
     // reads it, and a wrong one fails loudly instead of showing an empty drive
     const root = this.decryptJson<Root>(bytes.subarray(PREFIX_BYTES + n))
     if (root?.v !== 1 || typeof root.listings !== 'object') {
+      if (typeof named !== 'string') return null // no card: maybe another drive's
       throw new Error('Manifest decryption failed — wrong drive key for this account')
     }
-    return { root, card: parseCard(bytes.subarray(PREFIX_BYTES, PREFIX_BYTES + n)) }
+    return { root, card }
   }
 
   /** JSON encrypted with the drive key, or null when it isn't (wrong key, or not ours). */
@@ -620,7 +642,7 @@ export class V2Backend implements DriveBackend {
     const leftovers: string[] = []
     let before: string | undefined
     for (;;) {
-      const page = await this.relayer.list(this.account.address, { limit: 100, before })
+      const page = await this.relayer.list(this.account, { limit: 100, before })
       for (const f of page.files) {
         const h = strip0x(f.dataHash)
         // availableAt: seconds on the relayer (milliseconds accepted too); unknown means keep

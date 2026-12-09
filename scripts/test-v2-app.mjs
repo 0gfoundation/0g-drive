@@ -1,28 +1,25 @@
-// The app on 0G Storage V2, in headless Chromium with an injected wallet (a
-// fresh key funded from .env's test wallet for gas): create the drive
-// (3 signatures, 1 deposit, through an RPC error on the deposit's
-// receipt), a folder and uploads with no wallet prompt, preview, a share
-// link read with no account, a recovery password, a deposit, a second
-// device restoring with one signature, a device holding the key opening
-// the drive when the deposit scan sees nothing, the drive opened
-// read-only with its password and no wallet, delete forever, and the new
-// setup and storage UI at 390 px. Every file of the drive is deleted at
-// the end and the wallet refunded.
+// The app on 0G Storage v0.2.0, in headless Chromium with an injected
+// wallet (a fresh key: it only signs): sign in to 0G Storage by email (a
+// wrong code refused), create the drive (3 signatures, no transaction), a
+// folder and uploads with no wallet prompt, preview, a share link read with
+// no account, a recovery password, the storage row (Active, the account id
+// to copy), a second device signing in and restoring with one signature, a
+// device holding the key opening the drive with no sign-in, another wallet
+// told the account holds someone else's drive, the drive opened read-only
+// with its password and no wallet, delete forever, a stopped account
+// refusing uploads up front, and the sign-in and storage row at 390 px.
+// The sign-in is the test account's stand-in (lib/account.mjs). The run's
+// files are deleted at the end and its keys revoked.
 //
 //   node scripts/test-v2-app.mjs [http://localhost:5173]
 import { chromium } from 'playwright'
 import { answerAsks } from './lib/ask.mjs'
 import { ethers } from 'ethers'
-import { readFileSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { connectExtension } from './lib/connect.mjs'
-import { refund } from './lib/refund.mjs'
 import { RelayerClient, V2_TESTNET, deriveStorageKey, downloadV2, hexToBytes, parseShareLink } from '../core/dist/index.js'
+import { mockAccountService, revokeTestKeys, runFiles, signInByEmail } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const funderKey = /^PRIVATE_KEY=(0x[0-9a-fA-F]{64})\s*$/m.exec(readFileSync(resolve(root, '.env'), 'utf8'))[1]
 const provider = new ethers.JsonRpcProvider(V2_TESTNET.rpc)
 const t0 = Date.now()
 const el = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`
@@ -33,18 +30,16 @@ const check = (name, ok, detail = '') => {
   console.log(`${el()} ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
 }
 
-const FUNDING = ethers.parseEther(process.env.V2_FUNDING ?? '2')
 const wallet = ethers.Wallet.createRandom().connect(provider)
-const funder = new ethers.Wallet(funderKey, provider)
-await (await funder.sendTransaction({ to: wallet.address, value: FUNDING })).wait()
-step(`fresh wallet ${wallet.address} funded with ${ethers.formatEther(FUNDING)} 0G (gas)`)
+const stranger = ethers.Wallet.createRandom().connect(provider)
+step(`fresh wallet ${wallet.address}`)
 
 const prompts = { tx: 0, sign: 0 }
-async function rpc(method, params) {
+async function rpc(w, method, params) {
   switch (method) {
     case 'eth_requestAccounts':
     case 'eth_accounts':
-      return [wallet.address]
+      return [w.address]
     case 'eth_chainId':
       return '0x' + V2_TESTNET.chainId.toString(16)
     case 'net_version':
@@ -55,12 +50,12 @@ async function rpc(method, params) {
     case 'personal_sign': {
       prompts.sign++
       const [data] = params
-      return wallet.signMessage(ethers.isHexString(data) ? ethers.getBytes(data) : data)
+      return w.signMessage(ethers.isHexString(data) ? ethers.getBytes(data) : data)
     }
     case 'eth_sendTransaction': {
       prompts.tx++
       const [tx] = params
-      const sent = await wallet.sendTransaction({ to: tx.to, data: tx.data, value: tx.value ? BigInt(tx.value) : 0n, gasLimit: tx.gas ? BigInt(tx.gas) : undefined })
+      const sent = await w.sendTransaction({ to: tx.to, data: tx.data, value: tx.value ? BigInt(tx.value) : 0n, gasLimit: tx.gas ? BigInt(tx.gas) : undefined })
       return sent.hash
     }
     default:
@@ -71,15 +66,17 @@ async function rpc(method, params) {
 const browser = await chromium.launch()
 const errors = []
 /** A page in its own context (a separate device: its own localStorage), with or without the wallet. */
-async function device({ width = 1280, withWallet = true } = {}) {
+async function device({ width = 1280, withWallet = true, w = wallet } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 } })
+  await mockAccountService(context)
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const page = await context.newPage()
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
-  answerAsks(page, (q) => (q.title === 'New folder' ? 'Recipes' : q.title.startsWith('Deposit') ? '0.05' : true))
+  answerAsks(page, (q) => (q.title === 'New folder' ? 'Recipes' : true))
   if (withWallet) {
     await page.exposeFunction('__eth', async (method, params) => {
       try {
-        return { ok: await rpc(method, params) }
+        return { ok: await rpc(w, method, params) }
       } catch (e) {
         return { err: e.shortMessage ?? e.message }
       }
@@ -104,7 +101,6 @@ async function device({ width = 1280, withWallet = true } = {}) {
 }
 
 const storageRow = (page) => page.locator('.sec-row[data-row="storage"] .sec-status')
-const balanceOf = async (page) => Number((await storageRow(page).textContent()).replace(/[^0-9.]/g, ''))
 const row = (page, name) => page.locator('table tr', { has: page.locator('.fname-btn', { hasText: name }) })
 
 async function uploadAndWait(page, files) {
@@ -125,32 +121,27 @@ async function uploadAndWait(page, files) {
 let masterKeyHex = null
 let page
 try {
-  // ── device 1: create the drive ──
+  // ── device 1: sign in to 0G Storage, then create the drive ──
   ;({ page } = await device())
-  // the RPC fails the page's first receipt query (as it did on staging): setup must not report failure
-  let receiptErrors = 0
-  await page.route(/evmrpc-testnet\.0g\.ai/, async (route) => {
-    let body = null
-    try {
-      body = route.request().postDataJSON()
-    } catch {}
-    const reqs = Array.isArray(body) ? body : [body]
-    const receipt = reqs.find((r) => r?.method === 'eth_getTransactionReceipt')
-    if (!receipt || receiptErrors > 0) return route.continue()
-    receiptErrors++
-    const error = (r) => ({ jsonrpc: '2.0', id: r.id, error: { code: -32000, message: 'could not coalesce error' } })
-    await route.fulfill({ json: Array.isArray(body) ? reqs.map(error) : error(receipt) })
-  })
   await page.goto(base)
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await page.getByRole('textbox', { name: 'Email address' }).fill('tests@0gdrive.test', { timeout: 2 * 60_000 })
+  await page.getByRole('button', { name: 'Email me a code' }).click()
+  await page.getByRole('textbox', { name: 'Code from the email' }).fill('000000')
+  await page.getByRole('button', { name: 'Continue' }).click()
+  const refused = await page.locator('.storage-signin .error-text').textContent({ timeout: 30_000 })
+  check('sign-in: a wrong code is refused, in words', /wrong or has expired/.test(refused), refused)
+  await page.getByRole('textbox', { name: 'Code from the email' }).fill('123456')
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 2 * 60_000 })
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
-  check('drive created: 3 signatures, 1 deposit transaction', prompts.sign === 3 && prompts.tx === 1, `${prompts.sign} signatures, ${prompts.tx} tx`)
-  check('…though the RPC failed a receipt query on the way', receiptErrors === 1)
+  check('drive created: 3 signatures, no transaction', prompts.sign === 3 && prompts.tx === 0, `${prompts.sign} signatures, ${prompts.tx} tx`)
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
-  await page.waitForFunction(() => /[0-9]/.test(document.querySelector('.sec-row[data-row="storage"] .sec-status')?.textContent ?? ''), null, { timeout: 60_000 })
-  const firstBalance = await balanceOf(page)
-  check('storage balance shown after setup', firstBalance > 0.05 && firstBalance <= 0.1, `${firstBalance} 0G`)
+  await storageRow(page).filter({ hasText: /Active|Stopped|Not set up/ }).waitFor({ timeout: 60_000 })
+  check('storage row after setup: Active', (await storageRow(page).textContent()).includes('Active'), await storageRow(page).textContent())
+  await page.getByRole('button', { name: 'Copy your 0G Storage account id' }).click()
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  check('…with the account id to copy (for funding)', /^[0-9a-f-]{36}$/i.test(copied), copied)
 
   let p0 = { ...prompts }
   await page.getByRole('button', { name: 'New folder', exact: true }).click()
@@ -190,74 +181,56 @@ try {
   await page.locator('.sec-row[data-row="password"] .sec-status', { hasText: 'Set' }).waitFor({ timeout: 2 * 60_000 })
   check('recovery password set with no wallet prompt', prompts.tx === p0.tx && prompts.sign === p0.sign)
 
-  // a deposit: one transaction
-  p0 = { ...prompts }
-  const before = await balanceOf(page)
-  await page.locator('.sec-row[data-row="storage"] button').click()
-  await page.waitForFunction((b) => {
-    const n = Number((document.querySelector('.sec-row[data-row="storage"] .sec-status')?.textContent ?? '').replace(/[^0-9.]/g, ''))
-    return n > b + 0.04
-  }, before, { timeout: 3 * 60_000 })
-  check('deposit: 1 transaction, balance up by 0.05', prompts.tx === p0.tx + 1, `${before} → ${await balanceOf(page)} 0G`)
-
   // ── device 2: the same wallet, nothing on the device ──
   const d2 = await device()
   await d2.page.goto(base)
   await connectExtension(d2.page)
   p0 = { ...prompts }
+  await signInByEmail(d2.page)
   await d2.page.getByRole('button', { name: 'Restore my drive' }).click({ timeout: 2 * 60_000 })
   await d2.page.locator('.sidebar .tree-name', { hasText: 'Recipes' }).waitFor({ timeout: 3 * 60_000 })
-  check('a second device restores with one signature', prompts.sign === p0.sign + 1 && prompts.tx === p0.tx, `${prompts.sign - p0.sign} signature(s)`)
+  check('a second device signs in and restores with one signature', prompts.sign === p0.sign + 1 && prompts.tx === p0.tx, `${prompts.sign - p0.sign} signature(s)`)
   await d2.page.locator('.sidebar .tree-name', { hasText: 'Recipes' }).click()
   await row(d2.page, 'ramen.txt').waitFor({ timeout: 2 * 60_000 })
   check('…and sees the files', true)
   await d2.context.close()
 
-  // ── the deposit scan sees nothing (e.g. the RPC's logs fall short): ──
-  // a device with the key still opens the drive, from its account's root; one without can't
-  const hideDeposits = async (p) => {
-    let hidden = 0
-    await p.route(/evmrpc-testnet\.0g\.ai/, async (route) => {
-      let body = null
-      try {
-        body = route.request().postDataJSON()
-      } catch {}
-      const reqs = Array.isArray(body) ? body : [body]
-      const logIds = new Set(reqs.filter((r) => r?.method === 'eth_getLogs').map((r) => r.id))
-      if (logIds.size === 0) return route.continue()
-      const res = await route.fetch()
-      const json = await res.json()
-      const blank = (r) => (logIds.has(r?.id) ? (hidden++, { ...r, result: [] }) : r)
-      await route.fulfill({ response: res, json: Array.isArray(json) ? json.map(blank) : blank(json) })
-    })
-    return () => hidden
-  }
+  // ── a device with the drive key opens the drive by itself; one without asks to sign in ──
   {
     const withKey = await device()
     await withKey.context.addInitScript(([a, k]) => localStorage.setItem('0gdrive:masterkey:' + a.toLowerCase(), k), [wallet.address, masterKeyHex])
-    const hiddenWith = await hideDeposits(withKey.page)
     p0 = { ...prompts }
     await withKey.page.goto(base)
     await connectExtension(withKey.page)
     await withKey.page.locator('.sidebar .tree-name', { hasText: 'Recipes' }).waitFor({ timeout: 3 * 60_000 })
-    check('deposits hidden, key on the device: the drive opens from its key, with no wallet prompt',
-      hiddenWith() > 0 && prompts.sign === p0.sign && prompts.tx === p0.tx && (await withKey.page.getByRole('button', { name: /Finish setup|Create my drive/ }).count()) === 0,
-      JSON.stringify({ hiddenLogQueries: hiddenWith(), sign: prompts.sign - p0.sign }))
+    check('key on the device: the drive opens with no sign-in and no wallet prompt',
+      prompts.sign === p0.sign && prompts.tx === p0.tx && (await withKey.page.getByRole('button', { name: /Email me a code|Finish setup|Create my drive/ }).count()) === 0,
+      JSON.stringify({ sign: prompts.sign - p0.sign }))
     await withKey.context.close()
 
     const noKey = await device()
-    const hiddenWithout = await hideDeposits(noKey.page)
     await noKey.page.goto(base)
     await connectExtension(noKey.page)
-    await noKey.page.getByRole('button', { name: 'Create my drive' }).waitFor({ timeout: 2 * 60_000 })
-    check('…and with no key on the device, the hidden deposits really hide the drive (the control)', hiddenWithout() > 0, `${hiddenWithout()} log queries hidden`)
+    await noKey.page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 2 * 60_000 })
+    check('…and with no key on the device, it asks to sign in to 0G Storage', (await noKey.page.getByRole('button', { name: /Create my drive|Restore my drive/ }).count()) === 0)
     await noKey.context.close()
+
+    // another wallet, the same email: one drive per account
+    const other = await device({ w: stranger })
+    await other.page.goto(base)
+    await connectExtension(other.page)
+    await signInByEmail(other.page)
+    const told = await other.page.locator('.banner.key', { hasText: 'another wallet’s drive' }).textContent({ timeout: 2 * 60_000 }).catch(() => '')
+    check('another wallet signed in to that email: told the account holds another wallet’s drive, no Create',
+      told.includes('another wallet’s drive') && (await other.page.getByRole('button', { name: 'Create my drive' }).count()) === 0, told.slice(0, 120))
+    await other.context.close()
   }
 
   // ── device 3: no wallet, the address and the password ──
   const d3 = await device({ withWallet: false })
   await d3.page.goto(base)
   await d3.page.getByRole('button', { name: 'Open your drive with its recovery password' }).click()
+  await signInByEmail(d3.page)
   await d3.page.fill('input[placeholder^="drive\'s wallet address"]', wallet.address)
   await d3.page.fill('input[placeholder="recovery password"]', 'correct horse battery staple')
   await d3.page.getByRole('button', { name: 'Open drive' }).click()
@@ -274,13 +247,29 @@ try {
   await page.locator('.activity li', { hasText: 'ramen.txt deleted forever' }).waitFor({ timeout: 2 * 60_000 })
   await page.waitForTimeout(8000)
   const account = deriveStorageKey(hexToBytes(masterKeyHex))
-  const left = (await new RelayerClient(V2_TESTNET).list(account.address, { limit: 100 })).files.map((f) => f.dataHash.replace(/^0x/, ''))
+  const left = (await runFiles(new RelayerClient(V2_TESTNET), account)).map((f) => f.dataHash.replace(/^0x/, ''))
   check('delete forever deletes the file from 0G', !left.includes(ref), `${left.length} files left`)
 
-  // ── 390 px: the new setup banner and storage row fit a phone ──
+  // ── a stopped account (not funded, a budget spent): uploads are refused up front, in words ──
+  await page.route('**/v1/standing', (route) =>
+    route.fulfill({ json: { accountId: copied, principalId: 'p', keyId: 'k', verdict: 'stop', reason: 'no_funds' } })
+  )
+  await page.reload()
+  await page.locator('.sidebar .tree-name', { hasText: 'Recipes' }).waitFor({ timeout: 3 * 60_000 })
+  await storageRow(page).filter({ hasText: 'Stopped' }).waitFor({ timeout: 60_000 })
+  await page.setInputFiles('.dropzone input[type=file]', [{ name: 'refused.txt', mimeType: 'text/plain', buffer: Buffer.from('not stored') }])
+  const refusedUpload = await page.locator('.queue-item', { hasText: 'refused.txt' }).textContent({ timeout: 30_000 })
+  check('stopped account: the storage row says so, and an upload is refused before sending',
+    /can’t store files now \(no_funds\)/.test(refusedUpload) && (await storageRow(page).textContent()).includes('no_funds'), refusedUpload.replace(/\s+/g, ' '))
+  await page.unroute('**/v1/standing')
+
+  // ── 390 px: the sign-in, the restore banner and the storage row fit a phone ──
   const phone = await device({ width: 390 })
   await phone.page.goto(base)
   await connectExtension(phone.page)
+  await phone.page.getByRole('button', { name: 'Email me a code' }).waitFor({ timeout: 2 * 60_000 })
+  const signInFits = await phone.page.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth)
+  await signInByEmail(phone.page)
   await phone.page.getByRole('button', { name: 'Restore my drive' }).waitFor({ timeout: 2 * 60_000 })
   const bannerFits = await phone.page.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth)
   await phone.page.getByRole('button', { name: 'Restore my drive' }).click()
@@ -288,9 +277,10 @@ try {
   // the sidebar is a drawer on phones: open it, then the storage row must be on screen
   await phone.page.locator('.nav-toggle').click()
   await phone.page.locator('.sec-row[data-row="storage"]').waitFor({ state: 'visible', timeout: 60_000 })
+  await phone.page.getByRole('button', { name: 'Copy your 0G Storage account id' }).waitFor({ timeout: 60_000 })
   await phone.page.waitForTimeout(500) // the drawer slides in
   const storage = await phone.page.evaluate(() => {
-    // the row is display: contents (its cells sit in the Security grid): measure the cells
+    // the row is display: contents (its cells sit in the section's grid): measure the cells
     const cells = [...document.querySelectorAll('.sec-row[data-row="storage"] > span')].map((c) => c.getBoundingClientRect())
     const btn = document.querySelector('.sec-row[data-row="storage"] button').getBoundingClientRect()
     return {
@@ -303,9 +293,9 @@ try {
     }
   })
   check(
-    '390 px: the restore banner and the storage row (with Deposit) fit, no horizontal scroll',
-    bannerFits && storage.rowWidth > 0 && storage.left >= 0 && storage.right <= storage.width && storage.button <= storage.width && storage.scroll <= storage.width,
-    JSON.stringify(storage)
+    '390 px: the sign-in, the restore banner and the storage row (with Copy account id) fit, no horizontal scroll',
+    signInFits && bannerFits && storage.rowWidth > 0 && storage.left >= 0 && storage.right <= storage.width && storage.button <= storage.width && storage.scroll <= storage.width,
+    JSON.stringify({ signInFits, bannerFits, ...storage })
   )
   await phone.context.close()
 } catch (err) {
@@ -316,12 +306,12 @@ try {
   if (masterKeyHex) {
     const account = deriveStorageKey(hexToBytes(masterKeyHex))
     const r = new RelayerClient(V2_TESTNET)
-    const files = (await r.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+    const files = await runFiles(r, account)
     for (const f of files) await r.delete(account, f.dataHash).catch(() => undefined)
     step(`deleted the drive's ${files.length} files`)
   }
   await browser.close()
-  await refund(wallet, funder.address)
+  await revokeTestKeys()
 }
 
 if (errors.length) console.log('page errors:\n  ' + errors.join('\n  '))

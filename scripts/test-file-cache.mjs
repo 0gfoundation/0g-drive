@@ -15,6 +15,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -69,6 +70,7 @@ async function rpc(method, params) {
 const browser = await chromium.launch()
 const net = []
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+await mockAccountService(page)
 const errors = []
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
 const consoleTail = []
@@ -142,7 +144,7 @@ async function deleteDriveFiles(pg = page, address = wallet.address) {
   if (!hex) return
   const account = deriveStorageKey(hexToBytes(hex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   step(`deleted the drive's ${files.length} files`)
 }
@@ -170,7 +172,7 @@ try {
   await page.goto(base)
   await page.evaluate(() => localStorage.setItem('0gdrive:layout', 'list'))
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 120_000 })
   const b64 = await page.evaluate(async () => {
     const c = document.createElement('canvas'); c.width = 1200; c.height = 900
@@ -233,5 +235,6 @@ try {
   if (errors.length) console.log(errors)
   await deleteDriveFiles()
   await browser.close()
+  await revokeTestKeys()
   await refund(wallet, funder.address)
 }

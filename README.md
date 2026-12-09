@@ -11,13 +11,13 @@ You get the usual drive features: folders, drag-and-drop upload, preview, downlo
 ### Your files are only yours
 - **No company in the middle.** Files live on 0G's decentralized storage network, not on a provider's servers. There is no account to suspend, no subscription that locks your data, and no operator who can delete or read it.
 - **Your wallet is your login.** There is no sign-up and no password database. Your wallet sets up your drive and funds its storage; after that, using the drive needs no wallet prompt.
-- **No backend.** The app finds and rebuilds your whole drive from public data (your wallet's storage deposits on chain, your drive's files on 0G Storage) plus your keys, so it keeps working even if this website disappears. Any copy of the app can open your drive. Files go through 0G Storage V2's public relayer, which only ever sees ciphertext.
+- **No backend.** The app finds and rebuilds your whole drive from public data (your drive's files in your 0G Storage account) plus your keys, so it keeps working even if this website disappears. Any copy of the app can open your drive. Files go through 0G Storage V2's public relayer, which only ever sees ciphertext.
 - **Recovery you control.** Your drive key is kept with your drive on 0G Storage, locked to your wallet. An optional recovery password opens the drive (read-only) if you lose the wallet. Nobody, including us, can reset it or open it for you.
 
 ### Encrypted everywhere outside your device
 - **Every file is encrypted in your browser** with its own AES-256 key before it is uploaded. Storage nodes and the chain only ever hold ciphertext.
 - **Names and structure are encrypted too.** File names, folder names, the folder tree, trash and search indexes are stored as encrypted listing files, not as readable metadata.
-- **Sharing doesn't break this.** A secret link carries a single file's key in the part of the URL that browsers never send to a server. An "encrypted to recipient" link can be opened only by the recipient's wallet. Creating a link sends nothing on-chain.
+- **Sharing doesn't break this.** A secret link carries a single file's key in the part of the URL that browsers never send to a server. Creating a link sends nothing on-chain.
 - **What is public:** that your wallet funded a storage account, and when and how much that account stores. File contents, names and folder layout are not public.
 
 ### AI that helps without seeing what it shouldn't
@@ -33,7 +33,7 @@ You get the usual drive features: folders, drag-and-drop upload, preview, downlo
 | Preview | Images, PDF, text and code, audio and video, decrypted in the browser |
 | Sharing | Secret links for anyone; wallet-locked links for a specific recipient |
 | Security | Key backup locked to your wallet (or to a password, for wallets whose signatures change), recovery password, offline key file, share key for receiving locked links |
-| Storage | A storage balance you top up from your wallet pays rent for your files; delete forever stops it. Every change appears all at once or not at all |
+| Storage | Your 0G Storage account (an email sign-in; on testnet, 0G funds it) pays for your files; delete forever stops it. Every change appears all at once or not at all |
 | AI | On-device semantic search and organization; isolated help assistant that cites its sources |
 | Mobile | Every screen adapts to phone width |
 
@@ -45,7 +45,7 @@ Version 0.1, running on the **0G Galileo testnet** with **0G Storage V2**. Stora
 
 ## Project layout
 
-- `core/`: shared TypeScript library. Covers the 0G Storage V2 relayer client (signed uploads, resumable parts and downloads, deposits), the V2 drive backend (listings and roots), the account card (finding a drive from a wallet), encryption, drive-key custody and recovery, sharing, and the drive metadata model (`DriveStore`). It keeps V1 storage download for the on-device AI model.
+- `core/`: shared TypeScript library. Covers the 0G Storage V2 relayer client (signed uploads and listings, resumable parts and downloads), the 0G account service client (email sign-in, storage and session keys), the V2 drive backend (listings and roots), the account card (finding a wallet's drive in its account), encryption, drive-key custody and recovery, sharing, and the drive metadata model (`DriveStore`). It keeps V1 storage download for the on-device AI model.
 - `web/`: the drive app (React + Vite).
 - `assistant/`: the help assistant, served from its own origin and embedded as an isolated iframe (see D9 in `docs/decisions.md`).
 - `docs/`: [user guide](docs/user-guide.md), [architecture decisions](docs/decisions.md), [deployment](docs/deploy.md) and [0G Storage API study](docs/0g-storage-api-study.md).
@@ -59,7 +59,7 @@ npm run net-check        # verify 0G indexer endpoints are reachable (no wallet 
 npm run dev              # build core + start the drive (:5173) and the assistant (:3000)
 ```
 
-Then open <http://localhost:5173> in a browser with a wallet extension installed (MetaMask, Rabby or any other Ethereum wallet), or connect a phone wallet with WalletConnect (set `VITE_WALLETCONNECT_PROJECT_ID` in `web/.env.local`, from dashboard.reown.com). You'll need testnet 0G to upload: get some at <https://faucet.0g.ai> (0.1 0G per day per wallet).
+Then open <http://localhost:5173> in a browser with a wallet extension installed (MetaMask, Rabby or any other Ethereum wallet), or connect a phone wallet with WalletConnect (set `VITE_WALLETCONNECT_PROJECT_ID` in `web/.env.local`, from dashboard.reown.com). To store files you sign in to 0G Storage with your email; on testnet, 0G funds the account (send them the account id from the sidebar's Storage row).
 
 ### Scripts
 
@@ -69,24 +69,22 @@ Then open <http://localhost:5173> in a browser with a wallet extension installed
 | `npm run smoke` | strict E2E: 1 MB upload → finality → download → decrypt → verify, with a cost report |
 | `npm run roundtrip` | fast E2E roundtrip (same flow, 256 KB) |
 | `npm run test:e2e` | the full drive UI in a real browser |
-| `npm run test:share-wallet` | wallet-locked share links |
 | `npm run test:password` | recovery password and read-only open without the wallet |
 | `npm run test:wallets` | wallet picker with several wallets installed, switching accounts, disconnect and quiet reconnect, keeping connections warm, and the signature check (spends nothing) |
 | `npm run test:svg` | SVG thumbnails, including that an SVG's scripts and external images never load |
 | `npm run test:pdf-thumbs` | PDF thumbnails: the first page, stored at upload or drawn later for older PDFs; sharp grid tiles with a PDF badge |
-| `npm run test:storage-balance` | The sidebar's Storage section: a deposit shows in the storage and wallet balances even when the RPC lags; the wallet balance follows spends outside the app; a wide balance stays on one line (desktop, 390 px) |
 | `npm run test:foldable-sections` | Sidebar sections fold from their headings, keep a summary, stay folded after a reload, and unfold when the assistant points inside |
 | `npm run test:dialog-backdrop` | Dialogs stay open when a drag (selecting a field's text) ends outside them; a click outside still closes them |
 | `npm run test:deletion` | Real deletion on 0G (node): delete forever, empty trash, trash expiry, the leftover sweep and its safeguards |
 | `npm run test:trash` | The Trash screen: 30-day note and days left, Delete forever on a selection, Empty trash, bytes gone from 0G, 390 px |
-| `npm run test:dialogs` | The drive's own confirm and prompt boxes (New folder, Deposit, Delete forever): checks as you type, Enter / Escape / click outside, red button with focus on Cancel for deletes, 390 px bottom sheet, no browser dialogs |
+| `npm run test:dialogs` | The drive's own confirm and prompt boxes (New folder, Delete forever): checks as you type, Enter / Escape / click outside, red button with focus on Cancel for deletes, 390 px bottom sheet, no browser dialogs |
 | `npm run test:welcome` | the welcome panel shown before a wallet is connected (spends nothing) |
 | `npm run test:rename` | file rename: name checks, duplicates refused, no wallet prompt, phone layout; file actions icon-only |
 | `npm run test:folder-rename` | folder rename: name checks, no wallet prompt, open folder follows, subfolder kept, phone layout |
 | `npm run test:move` | "Move to…" picker for folders and files: greyed-out places, name clashes refused, new destination folder, no wallet prompt, phone layout; grid "Select all" |
 | `node scripts/test-duplicate-names.mjs` | uploading a name already in the folder: asked first with an editable name per file ("name (1)" suggested; taken, empty, "/" and repeated names refused), Replace (old to trash, one transaction) / Skip / Cancel; restore into a taken name; phone layout |
 | `node scripts/test-open-in-wallet.mjs` | phones with no wallet: links that open the drive in MetaMask, Trust, OKX or Coinbase Wallet's browser, at 390 px; desktop unchanged (spends nothing) |
-| `node scripts/test-walletconnect.mjs` | WalletConnect with a scripted wallet over the real relay: QR code on a laptop, wallet-app links on a phone (390 px), drive setup (3 signatures and the deposit) approved in the wallet, reconnect after reload (laptop and phone) with the wallet app in the background, no reads sent to the wallet though it lists them (as MetaMask does), a wallet that approves another chain first (like MetaMask), a declined connection shown on the start page, no link back to the app (it opened a new tab), WalletConnect stuck (relay silent): an error within 20 s, `?debug=wc` log, "Start a new connection" clears its saved data, same drive from a browser wallet, disconnect ends the session, no analytics (needs `VITE_WALLETCONNECT_PROJECT_ID`; spends a little) |
+| `node scripts/test-walletconnect.mjs` | WalletConnect with a scripted wallet over the real relay: QR code on a laptop, wallet-app links on a phone (390 px), drive setup (3 signatures) approved in the wallet, reconnect after reload (laptop and phone) with the wallet app in the background, no reads sent to the wallet though it lists them (as MetaMask does), a wallet that approves another chain first (like MetaMask), a declined connection shown on the start page, no link back to the app (it opened a new tab), WalletConnect stuck (relay silent): an error within 20 s, `?debug=wc` log, "Start a new connection" clears its saved data, same drive from a browser wallet, disconnect ends the session, no analytics (needs `VITE_WALLETCONNECT_PROJECT_ID`; spends a little) |
 | `node scripts/test-file-icons.mjs` | file-type icons: extension and type → family, the extension strip fits, a colour per family (offline, spends nothing) |
 | `node scripts/test-model-error.mjs` | smart search models that fail to load say why on the page and in Activity (memory / storage / download / WebAssembly), not only in a tooltip |
 | `uv run --with onnx==1.17.0 --with numpy python scripts/models/prune-text-model.py ORIG OUT` | trim the search text model to English + Chinese tokens (see docs/decisions.md) |
@@ -105,15 +103,15 @@ Then open <http://localhost:5173> in a browser with a wallet extension installed
 | `npm run test:assistant-key` | the assistant's API key survives a browser restart in WebKit (iPhone) and Chromium; a refused question doesn't forget it (Router mocked; no cost) |
 | `npm run test:assistant-menu` | the assistant's ⋯ menu closes on a click elsewhere in the assistant, on the drive page beside it, or on "Balance & usage ↗"; Escape and the menu's own items still work; Chromium desktop and WebKit phone (Router mocked; no cost) |
 | `npm run test:v2-vectors` | the V2 relayer client's data hash and signed statements against the V2 SDK's published test vectors (offline) |
-| `npm run test:v2-relayer [MiB]` | proof of concept: upload (dropped connections, skewed clock), dedup, find the root by listing, resumed download and delete through the V2 testnet relayer, from WebKit at phone size and Chromium (first run deposits 0.05 testnet 0G) |
-| `npm run test:v2-drive` | the drive on V2: DriveStore with the V2 backend against the testnet relayer — folders, uploads, rename, move, trash, a restart, two devices at once, a wrong drive key, superseded versions deleted (deposits 0.05 testnet 0G into a fresh storage account, deletes its files at the end) |
-| `npm run test:v2-account` | a wallet's V2 drive found from the wallet alone: setup (recovery and binding signatures, one deposit), a new device unlocking by signature or password, a password change, the sharing key looked up by someone else, an impostor card skipped, the drive found from its key alone and its card under 510 newer files, a shared file read with no account, a purged file deleted (a fresh wallet funded with 1 testnet 0G for gas, refunded; deposits 2 × 0.02 0G) |
-| `npm run test:v2-app [url]` | the app on V2 in Chromium: create the drive (3 signatures, 1 deposit), a folder and uploads with no wallet prompt, preview, a share link read with no account, a recovery password, a deposit, a second device restoring with one signature, a device holding the key opening the drive when the deposit scan sees nothing, the drive opened read-only by password with no wallet, delete forever, and the setup and storage UI at 390 px (a fresh wallet funded with 2 testnet 0G for gas, refunded; the drive's files deleted at the end) |
-| `npm run test:password-only [url]` | password-only setup for a wallet whose signatures change: setup stops at the stability check and offers a recovery password; 1 signature and 1 deposit then; the card has the password wrap only and no share key; the key file offered at once; a second device restores by password with no wallet prompt, a wrong one refused (a fresh wallet funded with 2 testnet 0G for gas, refunded; the drive's files deleted at the end) |
+| `npm run test:v2-relayer [MiB]` | proof of concept: upload (dropped connections, skewed clock), dedup, find the root by listing, resumed download and delete through the V2 testnet relayer, from WebKit at phone size and Chromium |
+| `npm run test:v2-drive` | the drive on V2: DriveStore with the V2 backend against the testnet relayer — folders, uploads, rename, move, trash, a restart, two devices at once, a wrong drive key, superseded versions deleted (deletes its files at the end) |
+| `npm run test:v2-account` | a wallet's V2 drive found in its account: setup (the storage key registered, recovery and binding signatures), a new device finding it with another key of the account and unlocking by signature or password, another wallet told the account holds someone else's drive, a password change, an impostor card skipped, the drive found from its key alone and its card under 510 newer files, a shared file read with no account, a purged file deleted |
+| `npm run test:v2-app [url]` | the app on V2 in Chromium: the email sign-in (a wrong code refused), create the drive (3 signatures, no transaction), a folder and uploads with no wallet prompt, preview, a share link read with no account, a recovery password, the Storage row (Active, Copy account id), a second device signing in and restoring with one signature, a device holding the key opening the drive with no sign-in, another wallet told the account holds someone else's drive, the drive opened read-only by password with no wallet, delete forever, a stopped account refusing uploads up front, and the sign-in and storage row at 390 px (the drive's files deleted at the end) |
+| `npm run test:password-only [url]` | password-only setup for a wallet whose signatures change: setup stops at the stability check and offers a recovery password; 1 signature then; the card has the password wrap only and no share key; the key file offered at once; a second device restores by password with no wallet prompt, a wrong one refused (a fresh wallet funded with 2 testnet 0G for gas, refunded; the drive's files deleted at the end) |
 | `npm run knowledge` | rebuild the assistant's knowledge bundle (guide, docs, source, docs.0g.ai, 0G repos at the commits in `scripts/knowledge-sources.json`; add `-- --update` to move to their latest) |
 | `node scripts/gen-test-wallet.mjs` | create a throwaway test wallet in `.env` |
 
-Test scripts read `PRIVATE_KEY` (and `ZG_ROUTER_API_KEY`) from the gitignored `.env`, fund a throwaway wallet from it, and return what's left at the end. Pass a URL to test a deployed drive instead of the dev server, e.g. `node scripts/test-browser-e2e.mjs https://drive-staging.0g.ai`.
+Test scripts read `PRIVATE_KEY` (and `ZG_ROUTER_API_KEY`) from the gitignored `.env`, fund a throwaway wallet from it, and return what's left at the end. Drives are stored in a test account at the 0G account service: `node scripts/v2-account.mjs start <email>`, then `verify <email> <code>`, saves its management key to `.env` (`ZG_ACCOUNT_*`); have 0G fund it, and check with `node scripts/v2-account.mjs status`. The browser suites stand in for the email sign-in (`scripts/lib/account.mjs`): every key they register goes to that account and is revoked at the end. Use an address of its own, not your drive's. Pass a URL to test a deployed drive instead of the dev server, e.g. `node scripts/test-browser-e2e.mjs https://drive-staging.0g.ai`.
 
 ## Run your own copy
 
@@ -132,8 +130,8 @@ Maintainers: environments, releases and settings for the hosted app are in [docs
 - **Storage.** Files are stored on 0G Storage V2 through its relayer. Each drive has its own storage account, derived from the drive key, which signs uploads and deletes in the browser (EIP-712) and pays rent from a balance in the PaymentVault contract that your wallet tops up.
 - **Keys.** Each file has a random AES-256 key, locked under your drive key. The drive key is locked under a key derived from a fixed wallet signature, and optionally also under your password (PBKDF2, 600k rounds); both locked copies sit in the drive's public card. Share keys are derived from the same signature.
 - **Metadata.** Folders, file records, trash and search indexes live in small encrypted listing files. A root file names the current listings; each change stores new listings and then a new root, so it appears all at once.
-- **Discovery is serverless.** The PaymentVault's deposit events name the storage accounts a wallet funded; an account's newest root carries a card signed by the wallet, which identifies the drive and holds the locked drive key.
-- **Cost on testnet.** Setup is a 0.1 0G first deposit plus its network fee (about 0.1 0G). Storage rent is about 38.9 0G per TB per month, paid from the storage balance; changes cost no transaction.
+- **Discovery needs no 0GDrive server.** The drive's storage key is a key of the user's 0G Storage account; on a new device an email sign-in makes a short-lived session key that lists the account, whose newest root carries a card signed by the wallet, which identifies the drive and holds the locked drive key.
+- **Cost on testnet.** Nothing from the wallet: setup and changes send no transaction. The 0G Storage account pays in USD ($0.0137 per TB-hour per copy, 5 copies; hot downloads $0.05 per GB), funded by 0G on testnet.
 
 See [`docs/decisions.md`](docs/decisions.md) for the full architecture and roadmap.
 

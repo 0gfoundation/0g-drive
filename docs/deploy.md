@@ -1,10 +1,10 @@
 # Deploying 0GDrive
 
-0GDrive has no backend. A deployment is two static sites, plus two small stateless functions on the drive's site: one relays calls to 0G storage nodes, one relays AI model downloads.
+0GDrive has no backend. A deployment is two static sites, plus three small stateless functions on the drive's site: one relays calls to 0G storage nodes, one relays AI model downloads, one relays the email sign-in to the 0G account service.
 
 | Site | What it serves | Vercel project (root directory) |
 |---|---|---|
-| **Drive** | the app (`web/`), plus `/_node/…`, the storage-node relay (`web/api/node.ts`), and `/_models/…`, a download relay for on-device AI model files (`web/api/models.ts`) | `0g-drive` (`web`) |
+| **Drive** | the app (`web/`), plus `/_node/…`, the storage-node relay (`web/api/node.ts`), `/_models/…`, a download relay for on-device AI model files (`web/api/models.ts`), and `/_account/…`, the account-service relay (`web/api/account.ts`) | `0g-drive` (`web`) |
 | **Assistant** | the help assistant (`assistant/`) and its knowledge bundle; no server code | `0g-drive-assistant` (`assistant`) |
 
 The assistant is a separate site, not a folder of the drive, for two reasons:
@@ -60,6 +60,7 @@ The drive itself sends `frame-ancestors 'none'`, so no other site can frame it a
 8. **GitHub secrets** for the `Staging E2E` workflow (repo → Settings → Secrets and variables → Actions):
    - `TEST_WALLET_KEY`: private key of a testnet-only wallet holding a few testnet 0G. Each suite funds a throwaway wallet from it and returns the rest.
    - `ZG_ROUTER_API_KEY`: a 0G Private Computer key with a small deposit, for the assistant suite (~0.5 0G per run).
+   - `ZG_ACCOUNT_MGMT_KEY`, `ZG_ACCOUNT_ID`, `ZG_ACCOUNT_PRINCIPAL`: the test account at the 0G account service, where the suites store their drives (`node scripts/v2-account.mjs start <email>`, then `verify <email> <code>`, writes them to `.env`; 0G funds the account). The management key registers and revokes storage keys only (`keys:create`, `keys:read`, `keys:manage`).
 
 The hostnames are set in `assistant/vercel.json`, in `web/vercel.json` (the production host is excluded from `noindex`), in `.github/workflows/staging-e2e.yml`, and in the environment variables above. Change all of them together.
 
@@ -78,6 +79,18 @@ The function:
 To try the relay in local dev, start the dev server with `VITE_NODE_RELAY=1 npm run dev`.
 
 The 0G indexer also has an HTTPS upload/download API of its own (`POST /file/segment`, `GET /file?root=`, used by StorageScan). We don't use it, so that every user's file traffic doesn't depend on one shared service's capacity.
+
+## The account-service relay
+
+0G Storage v0.2.0 bills an **account** at the 0G account service: every upload and listing is signed by a storage key registered there (D48). The drive registers its storage key once, after the user signs in with an emailed code, and on a new device a short-lived session key to find the drive. The account service answers no CORS, so the page can't call it; `/_account/v1/…` is rewritten to the `api/account` function, which forwards to `https://galileo-account-server.0g.ai`. The function:
+
+- stores and logs nothing; the session token passes through in the `Authorization` header, as the page sent it;
+- forwards only the routes the drive uses: email sign-in (`/v1/auth/email/start`, `verify`), the user's accounts and keys, a key nonce, registering a storage key or a session key, and revoking a key;
+- refuses a registration that isn't a storage key (no management keys), so it can't be used to manage accounts.
+
+All users' sign-ins reach the account service from Vercel's addresses, so its per-address limits (sign-in codes, unknown-key lookups) are shared. Fine for a testnet; revisit with 0G before production.
+
+`npm run dev` serves the same handler from the Vite dev server.
 
 ## The model download relay
 

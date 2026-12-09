@@ -1,7 +1,7 @@
 // Changes shown at once, stored in the background, with Undo — in the
 // browser (headless Chromium + dev server), with an injected wallet backed
-// by a FRESH key funded from .env's test wallet (the V2 drive's setup
-// deposit and gas, 4 small uploads; files deleted and wallet refunded at
+// by a FRESH key funded from .env's test wallet (the drive in the test
+// account, 4 small uploads; files deleted and wallet refunded at
 // the end). Checks: trash asks nothing and the row goes before the change is
 // stored, a toast says so with Undo, the progress line shows while it's
 // stored; Undo after it's stored restores it; Undo on a change still
@@ -19,6 +19,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes, DriveStore, V2Backend } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -47,12 +48,13 @@ async function deleteDriveFiles(masterKeyHex) {
   if (!masterKeyHex) return
   const account = deriveStorageKey(hexToBytes(masterKeyHex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   console.log(`${el()} deleted the drive's ${files.length} files`)
 }
 const errors = []
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+await mockAccountService(context)
 const page = await context.newPage()
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
 await page.exposeFunction('__eth', async (method, params) => {
@@ -127,7 +129,7 @@ try {
   })
   await page.reload()
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
   mk = hexToBytes(masterKeyHex)
@@ -139,12 +141,19 @@ try {
 
   // ── trash: no question, gone at once, toast with Undo, progress line while stored
   const asked = dialogs.length
+  // the save can finish inside a second now (v0.2.0's relayer): note the progress line as it shows
+  await page.evaluate(() => {
+    const w = window
+    w.__sawWorking = false
+    const look = () => (w.__sawWorking ||= document.querySelector('.progress-line')?.classList.contains('on') ?? false)
+    new MutationObserver(look).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'], childList: true })
+  })
   let t = Date.now()
   await row('a.txt').getByRole('button', { name: 'Move to trash' }).click()
   await page.waitForFunction(() => ![...document.querySelectorAll('table .fname-btn')].some((b) => b.textContent.includes('a.txt')), null, { timeout: 5000, polling: 50 })
   const goneMs = Date.now() - t
   await page.waitForTimeout(400)
-  const during = { working: await working(), toast: await toastText(), undo: await page.locator('.toast').getByRole('button', { name: 'Undo' }).count() }
+  const during = { working: (await working()) || (await page.evaluate(() => window.__sawWorking)), toast: await toastText(), undo: await page.locator('.toast').getByRole('button', { name: 'Undo' }).count() }
   check('trash asks nothing and the row goes at once (before it’s stored)', dialogs.length === asked && goneMs < 1000 && during.working, `${goneMs} ms, ${JSON.stringify(during)}`)
   check('a toast says “a.txt moved to trash” with Undo', during.toast === 'a.txt moved to trash' && during.undo === 1, JSON.stringify(during))
   t = Date.now()
@@ -251,5 +260,6 @@ try {
 if (errors.length) console.log(errors.join('\n'))
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)
+await revokeTestKeys()
 await refund(wallet, funder.address)
 process.exit(passed === results.length && errors.length === 0 ? 0 : 1)

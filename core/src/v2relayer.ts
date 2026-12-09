@@ -21,18 +21,21 @@ import { sha256 } from '@noble/hashes/sha256'
 export interface V2Network {
   relayer: string
   chainId: number
-  paymentVault: string
+  /** the StoragePayouts contract: statements are signed for it (never taken from the relayer) */
+  storagePayouts: string
+  /** the 0G account service, where storage keys are registered (accountservice.ts) */
+  accountService: string
+  /** for checking a smart-account wallet's signature (ERC-1271) */
   rpc: string
-  /** the PaymentVault's first block: deposits are looked up from here */
-  vaultFromBlock: number
 }
 
+/** Storage v0.2.0 on Galileo (release 2026-12-07; v0.1.5's files and balances did not carry over). */
 export const V2_TESTNET: V2Network = {
   relayer: 'https://galileo-storage-v2-relayer.0g.ai',
   chainId: 16602,
-  paymentVault: '0x8A3366F6E2F44DaDa740Ea725C24F11a180CCEcD',
+  storagePayouts: '0xcc1C3838D7E0DD987780fff7f28EAC7c70C5489b',
+  accountService: 'https://galileo-account-server.0g.ai',
   rpc: 'https://evmrpc-testnet.0g.ai',
-  vaultFromBlock: 63_550_840,
 }
 
 export interface RelayerInfo {
@@ -42,6 +45,18 @@ export interface RelayerInfo {
   maxPartBytes: number
   replicas: number
   domain: { name: string; version: string; chainId: number; verifyingContract: string }
+}
+
+/** A key's standing: the account service's verdict, never the balance. */
+export interface Standing {
+  accountId: string
+  principalId: string
+  keyId: string
+  verdict: 'serve' | 'stop'
+  reason?: string
+  resetsAt?: number
+  /** what the key's budgets and a sponsor's cap leave, micro-USD; absent with none set */
+  allowanceMicros?: number
 }
 
 /** Something that signs EIP-712 typed data: an ethers Wallet. */
@@ -69,6 +84,10 @@ export class RelayerError extends Error {
   get reason(): string | undefined {
     return this.body.reason ?? this.body.code
   }
+  /** for reason ACCOUNT: why the account service refused (no_funds, runway, email_required, key_unknown, …) */
+  get accountReason(): string | undefined {
+    return this.body.accountReason
+  }
 }
 
 type Range = [number, number]
@@ -89,6 +108,9 @@ const TYPES = {
     { name: 'dataHash', type: 'bytes32' },
     { name: 'signedAt', type: 'uint64' },
   ],
+  // the key's standing (serve or stop), and the listing of its account's files
+  Standing: [{ name: 'signedAt', type: 'uint64' }],
+  List: [{ name: 'signedAt', type: 'uint64' }],
 }
 
 /** Statements are good for 15 minutes either side; sign again well before. */
@@ -164,17 +186,12 @@ export class HotUnavailable extends Error {
 const HOT_PROVIDERS = 3
 /** a hot node's headers, and then each piece of its stream, come within this: else the stream is cut (and resumed) */
 const HOT_IDLE_TIMEOUT_MS = 30_000
-/** after a 402 (balance under the hot minimum), hot downloads are left alone this long */
+/** after the account refused a hot read (no funds, a budget, an unknown key), hot downloads are left alone this long */
 const HOT_PAUSE_UNFUNDED_MS = 10 * 60_000
 /** after no hot node could serve, at least this long */
 const HOT_PAUSE_BUSY_MS = 60_000
 
 const STORAGEKEY_INFO = '0gdrive/storagekey/v2'
-const VAULT_ABI = [
-  'function depositForUser(address user) payable',
-  'function getUserBalance(address user) view returns (uint256)',
-]
-
 /**
  * The storage account's key, derived from the drive master key under its
  * own label: whoever holds the drive key (restored by signature, password
@@ -183,62 +200,6 @@ const VAULT_ABI = [
  */
 export function deriveStorageKey(masterKey: Uint8Array): ethers.Wallet {
   return new ethers.Wallet(ethers.hexlify(hkdf(sha256, masterKey, undefined, STORAGEKEY_INFO, 32)))
-}
-
-/** how long a sent deposit is waited for before the wait gives up (the transaction may still land) */
-const DEPOSIT_WAIT_MS = 3 * 60_000
-const RECEIPT_POLL_MS = 2000
-
-/**
- * Fund an account's storage balance from a wallet. Once the transaction
- * is sent, its receipt is polled from the network's RPC, and a failed
- * poll is tried again: one RPC error must not report a deposit that went
- * through as failed.
- */
-export async function depositForUser(
-  net: V2Network,
-  payer: ethers.Signer,
-  account: string,
-  amount: bigint,
-  onSent?: (hash: string) => void
-): Promise<ethers.TransactionReceipt> {
-  const vault = new ethers.Contract(net.paymentVault, VAULT_ABI, payer)
-  const tx: ethers.TransactionResponse = await vault.depositForUser(account, { value: amount })
-  onSent?.(tx.hash)
-  const provider = new ethers.JsonRpcProvider(net.rpc, net.chainId, { staticNetwork: true })
-  const deadline = Date.now() + DEPOSIT_WAIT_MS
-  let lastError = ''
-  for (;;) {
-    try {
-      const receipt = await provider.getTransactionReceipt(tx.hash)
-      if (receipt) {
-        if (receipt.status === 0) throw new DepositRevertedError(tx.hash)
-        return receipt
-      }
-    } catch (err) {
-      if (err instanceof DepositRevertedError) throw err
-      lastError = (err as Error).message
-    }
-    if (Date.now() > deadline) {
-      throw new Error(
-        `The deposit was sent (${tx.hash}) but couldn’t be confirmed${lastError ? ` (${lastError.slice(0, 120)})` : ''}. ` +
-          'It may still go through: check your storage balance before depositing again.'
-      )
-    }
-    await new Promise((r) => setTimeout(r, RECEIPT_POLL_MS))
-  }
-}
-
-class DepositRevertedError extends Error {
-  constructor(hash: string) {
-    super(`The deposit transaction failed on chain (${hash}); nothing was deposited.`)
-    this.name = 'DepositRevertedError'
-  }
-}
-
-export async function storageBalance(net: V2Network, account: string): Promise<bigint> {
-  const vault = new ethers.Contract(net.paymentVault, VAULT_ABI, new ethers.JsonRpcProvider(net.rpc, net.chainId, { staticNetwork: true }))
-  return vault.getUserBalance(account)
 }
 
 const digest = async (...parts: BlobPart[]) =>
@@ -380,8 +341,8 @@ export class RelayerClient {
   info(): Promise<RelayerInfo> {
     this.infoP ??= this.retrying(() => this.call<RelayerInfo>('GET', '/v1/info')).then((info) => {
       const d = info.domain
-      if (d.chainId !== this.net.chainId || d.verifyingContract.toLowerCase() !== this.net.paymentVault.toLowerCase())
-        throw new Error(`relayer signs for chain ${d.chainId} / ${d.verifyingContract}, not ${this.net.chainId} / ${this.net.paymentVault}`)
+      if (d.chainId !== this.net.chainId || d.verifyingContract.toLowerCase() !== this.net.storagePayouts.toLowerCase())
+        throw new Error(`relayer signs for chain ${d.chainId} / ${d.verifyingContract}, not ${this.net.chainId} / ${this.net.storagePayouts}`)
       return info
     })
     this.infoP.catch(() => (this.infoP = undefined))
@@ -389,7 +350,7 @@ export class RelayerClient {
   }
 
   private domain(): ethers.TypedDataDomain {
-    return { name: '0G Storage', version: '1', chainId: this.net.chainId, verifyingContract: this.net.paymentVault }
+    return { name: '0G Storage', version: '1', chainId: this.net.chainId, verifyingContract: this.net.storagePayouts }
   }
 
   /** The headers carrying a signed statement; V normalized to 0/1. */
@@ -615,7 +576,9 @@ export class RelayerClient {
         }
       })
     } catch (e) {
-      if (e instanceof RelayerError && e.status === 402) throw new HotUnavailable(`storage balance under the hot minimum (${e.reason})`, HOT_PAUSE_UNFUNDED_MS)
+      // the account can't pay for it (no funds, a budget, hot reads off) or doesn't know the key: read free for a while
+      if (e instanceof RelayerError && (e.status === 402 || e.reason === 'ACCOUNT'))
+        throw new HotUnavailable(`the account refused a hot read (${e.accountReason ?? e.reason})`, HOT_PAUSE_UNFUNDED_MS)
       throw e
     }
     const url = new URL(t.url)
@@ -706,15 +669,46 @@ export class RelayerClient {
     if (!res.ok) throw new HotUnavailable(`hot node answered ${res.status}`, HOT_PAUSE_BUSY_MS)
   }
 
-  /** An account's available files, newest first. */
-  list(account: string, opts: { limit?: number; before?: string } = {}) {
+  /** List and Standing statements serve 15 minutes: one per signer, reused for 10 */
+  private reads = new Map<string, Promise<{ signedAt: number; headers: Record<string, string> }>>()
+  private async readAuth(signer: StatementSigner, kind: 'List' | 'Standing') {
+    const k = `${kind}:${signer.address.toLowerCase()}`
+    const held = await this.reads.get(k)?.catch(() => undefined)
+    if (held && this.now() - held.signedAt <= RESIGN_AFTER_S) return held.headers
+    const p = this.sign(signer, kind, {})
+    this.reads.set(k, p)
+    return (await p).headers
+  }
+
+  /** A signed read (List, Standing); headers past the relayer's window (its clock) are signed again once. */
+  private async signedRead<T>(signer: StatementSigner, kind: 'List' | 'Standing', path: string): Promise<T> {
+    return this.retrying(async () => {
+      try {
+        return await this.call<T>('GET', path, { headers: await this.readAuth(signer, kind) })
+      } catch (e) {
+        if (!(e instanceof RelayerError && e.reason === 'AUTHORIZATION_EXPIRED')) throw e
+        this.reads.delete(`${kind}:${signer.address.toLowerCase()}`)
+        return this.call<T>('GET', path, { headers: await this.readAuth(signer, kind) })
+      }
+    })
+  }
+
+  /** The signer's account's available files, newest first (the whole account's: every key of it lists the same). */
+  list(signer: StatementSigner, opts: { limit?: number; before?: string } = {}) {
     const q = new URLSearchParams({ limit: String(opts.limit ?? 100), ...(opts.before ? { before: opts.before } : {}) })
-    return this.retrying(() =>
-      this.call<{ files: { fileId: string; dataHash: string; fileSize: number; availableAt: number }[]; next?: string }>(
-        'GET',
-        `/v1/users/${account}/files?${q}`
-      )
+    return this.signedRead<{ files: { fileId: string; dataHash: string; fileSize: number; availableAt: number }[]; next?: string }>(
+      signer,
+      'List',
+      `/v1/files?${q}`
     )
+  }
+
+  /**
+   * The signer's standing at the account service: `serve`, or `stop` with
+   * a reason. A key not registered is refused (401, key_unknown).
+   */
+  standing(signer: StatementSigner) {
+    return this.signedRead<Standing>(signer, 'Standing', '/v1/standing')
   }
 
   /** Delete one of the signer's files: billing stops and its copies are erased. */

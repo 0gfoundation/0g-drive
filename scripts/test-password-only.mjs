@@ -2,8 +2,7 @@
 // whose signatures change from one signing to the next (a valid signature
 // by the address, with a random nonce; a fresh key funded from .env's test
 // wallet for gas): setup stops at the signature check and offers a
-// recovery password; the drive is then created with 1 more signature and
-// the deposit; the card has the password wrap only and no share key; the
+// recovery password; the drive is then created with 1 more signature; the card has the password wrap only and no share key; the
 // key file is offered at once; an upload; a second device sees a
 // password-only restore (no signature restore) and restores with no
 // signature; a wrong password is refused. Every file of the drive is
@@ -19,7 +18,8 @@ import { fileURLToPath } from 'node:url'
 import { secp256k1 } from '@noble/curves/secp256k1'
 import { connectExtension } from './lib/connect.mjs'
 import { refund } from './lib/refund.mjs'
-import { RelayerClient, V2_TESTNET, deriveStorageKey, findDrive, hexToBytes } from '../core/dist/index.js'
+import { RelayerClient, V2_TESTNET, deriveStorageKey, findDriveByKey, hexToBytes } from '../core/dist/index.js'
+import { createDrive, mockAccountService, revokeTestKeys, signInByEmail, runFiles } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -77,6 +77,7 @@ const errors = []
 /** A page in its own context (a separate device: its own localStorage), with or without the wallet. */
 async function device({ width = 1280, withWallet = true } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 } })
+  await mockAccountService(context)
   const page = await context.newPage()
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   answerAsks(page)
@@ -133,7 +134,7 @@ try {
   ;({ page } = await device())
   await page.goto(base)
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByText(/different signature when asked to sign the same message twice/).first().waitFor({ timeout: 60_000 })
   const form = page.locator('form.password-setup')
   await form.waitFor({ timeout: 10_000 })
@@ -149,12 +150,12 @@ try {
   await form.locator('input').nth(1).fill(PASSWORD)
   await form.getByRole('button', { name: 'Create with password' }).click()
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
-  check('drive created with the password: 1 signature, 1 deposit transaction', prompts.sign === p0.sign + 1 && prompts.tx === p0.tx + 1, `${prompts.sign - p0.sign} signature(s), ${prompts.tx - p0.tx} tx`)
+  check('drive created with the password: 1 signature, no transaction', prompts.sign === p0.sign + 1 && prompts.tx === p0.tx, `${prompts.sign - p0.sign} signature(s), ${prompts.tx - p0.tx} tx`)
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
 
-  const found = await findDrive(V2_TESTNET, new RelayerClient(V2_TESTNET), wallet.address)
+  const found = await findDriveByKey(V2_TESTNET, new RelayerClient(V2_TESTNET), wallet.address, hexToBytes(masterKeyHex))
   const card = found?.card
-  check('the card found from the wallet has the password wrap only, no share key',
+  check('the drive’s card has the password wrap only, no share key',
     Boolean(card?.wrappedUnderPassword && card.passwordSalt) && !card.wrappedUnderSignature && !card.shareKey &&
       card.account === deriveStorageKey(hexToBytes(masterKeyHex)).address.toLowerCase(),
     JSON.stringify({ found: Boolean(found), password: Boolean(card?.wrappedUnderPassword), signature: Boolean(card?.wrappedUnderSignature), shareKey: Boolean(card?.shareKey) }))
@@ -172,12 +173,13 @@ try {
   check('the key file is offered right after setup, and holds the drive key', keyFile.includes(`Key: ${masterKeyHex}`))
 
   await uploadAndWait(page, [{ name: 'tea.txt', mimeType: 'text/plain', buffer: Buffer.from('oolong, then sencha\n') }])
-  check('an upload with no wallet prompt', prompts.sign === p0.sign + 1 && prompts.tx === p0.tx + 1)
+  check('an upload with no wallet prompt', prompts.sign === p0.sign + 1 && prompts.tx === p0.tx)
 
   // ── device 2: the same wallet, nothing on the device ──
   const d2 = await device()
   await d2.page.goto(base)
   await connectExtension(d2.page)
+  await signInByEmail(d2.page)
   const banner = d2.page.locator('.banner', { hasText: 'locked with a recovery password' })
   await banner.waitFor({ timeout: 2 * 60_000 })
   check('a second device is offered a password restore only (no signature restore)',
@@ -201,11 +203,12 @@ try {
   if (masterKeyHex) {
     const account = deriveStorageKey(hexToBytes(masterKeyHex))
     const r = new RelayerClient(V2_TESTNET)
-    const files = (await r.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+    const files = await runFiles(r, account)
     for (const f of files) await r.delete(account, f.dataHash).catch(() => undefined)
     step(`deleted the drive's ${files.length} files`)
   }
   await browser.close()
+  await revokeTestKeys()
   await refund(wallet, funder.address)
 }
 

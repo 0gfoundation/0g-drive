@@ -11,9 +11,7 @@ import {
   unwrapFileKey,
   unwrapFileKeyWithPrivateKey,
   wrapFileKey,
-  wrapFileKeyToPubKey,
   buildShareLink,
-  buildEncryptedShareLink,
   parseShareLink,
   unlockShareKey,
   DriveStore,
@@ -25,6 +23,7 @@ import {
   folderNameProblem,
   emptyCategories,
   type AccountCard,
+  type Standing,
   type DriveCategories,
   type V2Backend,
   type DriveState,
@@ -52,25 +51,25 @@ import { WALLETCONNECT_ID, resetWalletConnect } from './walletConnect'
 import { Logo } from './Logo'
 import { keepConnectionsWarm, preconnect } from './keepWarm'
 import {
-  FIRST_DEPOSIT,
   V2_RECORD_NETWORK,
   backendFor,
-  balanceOf,
-  deposit,
-  isShortfall,
-  uploadNeed,
+  isUnregistered,
   keyMatches,
-  lookupDrive,
   lookupDriveByKey,
+  lookupDriveIn,
   readV2,
+  registerDriveKey,
   restoreByPassword as unlockByPassword,
   restoreBySignature as unlockBySignature,
   setupDrive,
   setupDriveWithPassword,
+  standingOf,
+  storageRefusal,
   withPassword,
   UnstableSignatureError,
-  DepositError,
+  type StorageSignIn,
 } from './v2drive'
+import { StorageSignInForm } from './StorageSignIn'
 import { closeOnBackdrop } from './backdrop'
 import { saveBytes, saveFile, fileOf, type Saved } from './saveFile'
 import { askConfirm, askText } from './AskDialog'
@@ -148,9 +147,8 @@ function fmtDate(ts: number): string {
   return new Date(ts).toLocaleString()
 }
 
-/** A storage balance (wei) for display: 4 significant digits. */
-/** How long a deposit may take to show in the balance before we stop reading it. */
-const DEPOSIT_SHOW_MS = 60_000
+/** How long a transaction may take to show in the wallet's balance before we stop reading it. */
+const TX_SHOW_MS = 60_000
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /** A trashed file's line: where it came from, and when it goes. */
@@ -184,13 +182,8 @@ function trashDaysLeft(f: FileMeta): number | null {
   return typeof f.trashedAt === 'number' ? Math.max(0, Math.ceil((f.trashedAt + TRASH_DAYS * DAY_MS - Date.now()) / DAY_MS)) : null
 }
 
-/** How often the wallet and storage balances are read again while the tab is shown. */
+/** How often the wallet's balance and the storage account's standing are read again while the tab is shown. */
 const BALANCE_POLL_MS = 30_000
-
-function fmtBalance(wei: bigint): string {
-  const n = Number(wei) / 1e18
-  return n === 0 ? '0' : n >= 1 ? n.toFixed(3) : n.toPrecision(3)
-}
 
 function shortHash(hash: string): string {
   return hash.length > 14 ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : hash
@@ -712,14 +705,15 @@ function ShareView({
 
 const MIN_PASSWORD = 12
 
-/** A drive's key from its card's password wrap, found from the drive's wallet address alone. */
+/** A drive's key from its card's password wrap, found in the account the user signed in to by email. */
 async function unlockWithPassword(
+  signedIn: StorageSignIn,
   address: string,
   password: string,
   onUnlocking?: () => void
 ): Promise<{ masterKey: Uint8Array; card: AccountCard }> {
-  const found = await lookupDrive(address, false)
-  if (!found) throw new Error('No drive found for this address.')
+  const found = await lookupDriveIn(signedIn, address)
+  if (!found || !('card' in found)) throw new Error('No drive of this address in that email’s 0G Storage account.')
   onUnlocking?.()
   return { masterKey: await unlockByPassword(found.card, password), card: found.card }
 }
@@ -785,9 +779,15 @@ export default function App() {
   const [keyImport, setKeyImport] = useState('')
   /** the drive's card (its storage account, recovery wraps, sharing key); null: this wallet has no drive yet */
   const [card, setCard] = useState<AccountCard | null>(null)
-  /** the storage account's balance (wei), once read */
-  const [balance, setBalance] = useState<bigint | null>(null)
-  const [depositBusy, setDepositBusy] = useState<string | null>(null)
+  /** the drive's storage key's standing at 0G (serve, or stop and why); null: not registered; undefined: not read yet */
+  const [standing, setStanding] = useState<Standing | null | undefined>(undefined)
+  /** signed in to 0G Storage by email (this visit only): finds and sets up the drive on a new device */
+  const [storageSignIn, setStorageSignIn] = useState<StorageSignIn | null>(null)
+  /** no drive key on this device: the drive is found by signing in */
+  const [needSignIn, setNeedSignIn] = useState(false)
+  /** the signed-in account holds another wallet's drive */
+  const [otherWallet, setOtherWallet] = useState<string | null>(null)
+  const [accountCopied, setAccountCopied] = useState(false)
   const [folded, setFolded] = useState<Set<string>>(loadFolded)
   const setSectionFolded = useCallback((id: string, fold: boolean) => {
     setFolded((prev) => {
@@ -821,8 +821,6 @@ export default function App() {
   /** a folder rename or move being stored: its dialog waits */
   const [folderSaving, setFolderSaving] = useState(false)
   const [previewFor, setPreviewFor] = useState<FileMeta | null>(null)
-  const [shareMode, setShareMode] = useState<'A' | 'B'>('A')
-  const [shareRecipient, setShareRecipient] = useState('')
   const [shareLink, setShareLink] = useState<string | null>(null)
   const [shareBusy, setShareBusy] = useState<string | null>(null)
   const [shareError, setShareError] = useState<string | null>(null)
@@ -928,17 +926,17 @@ export default function App() {
     setHasPassword(c === null ? false : Boolean(c.wrappedUnderPassword))
   }, [])
 
-  const refreshBalance = useCallback((masterKey: Uint8Array) => {
-    balanceOf(masterKey).then(setBalance, (err) => console.warn('[drive] balance', err))
+  const refreshStanding = useCallback((masterKey: Uint8Array) => {
+    standingOf(masterKey).then(setStanding, (err) => console.warn('[drive] standing', err))
   }, [])
 
   /**
    * The wallet's 0G in the header, read again. With `before`, read until it
    * differs (after a transaction: the RPC may still answer from before it),
-   * for up to DEPOSIT_SHOW_MS.
+   * for up to TX_SHOW_MS.
    */
   const refreshWalletBalance = useCallback(async (signer: WalletState['signer'], before?: string) => {
-    const deadline = Date.now() + DEPOSIT_SHOW_MS
+    const deadline = Date.now() + TX_SHOW_MS
     const { formatEther } = await import('ethers')
     for (;;) {
       const now = await signer.provider
@@ -951,27 +949,12 @@ export default function App() {
     }
   }, [])
 
-  /**
-   * After a deposit: read the balance until it shows the deposit. The public
-   * RPC is load-balanced, and a backend still behind the deposit's block
-   * answers with the old balance.
-   */
-  const awaitDeposit = useCallback(async (masterKey: Uint8Array, before: bigint | null) => {
-    const deadline = Date.now() + DEPOSIT_SHOW_MS
-    for (;;) {
-      const now = await balanceOf(masterKey).catch((err) => (console.warn('[drive] balance', err), null))
-      if (now !== null) setBalance(now)
-      if ((now !== null && (before === null || now > before)) || Date.now() > deadline) return
-      await new Promise((r) => setTimeout(r, 2000))
-    }
-  }, [])
-
   const initDrive = useCallback(
     async (signer: WalletState['signer'], masterKey: Uint8Array, address: string, driveCard: AccountCard | null) => {
       await openPendingSearch(address, masterKey)
       const store = new DriveStore(backendFor(masterKey, driveCard), { pendingSearch })
       storeRef.current = store
-      refreshBalance(masterKey)
+      refreshStanding(masterKey)
       setBusy('Loading drive from 0G…')
       try {
         setDrive(await store.loadDrive())
@@ -982,19 +965,45 @@ export default function App() {
         setBusy(null)
       }
     },
-    [log, refreshBalance]
+    [log, refreshStanding]
   )
 
   const checkBackup = useCallback(
-    async (address: string) => {
+    async (address: string, signedIn: StorageSignIn | null = storageSignIn) => {
       setHasBackup(null)
       setBackupCheckError(null)
       setHasPassword(null)
+      setOtherWallet(null)
       try {
         const local = getMasterKeyHex(address)
-        // the deposit scan finds the drive from the wallet alone; with the key on this
-        // device, its account's newest root names the drive too (if the scan missed it)
-        const found = (await lookupDrive(address)) ?? (local ? await lookupDriveByKey(address, hexToBytes(local)) : null)
+        // with the drive key here, its storage key lists the drive's own roots
+        let found = null as Awaited<ReturnType<typeof lookupDriveIn>>
+        let localKeyKnown = false
+        if (local) {
+          try {
+            found = await lookupDriveByKey(address, hexToBytes(local))
+            localKeyKnown = true
+          } catch (err) {
+            // the key isn't registered: its setup stopped before that
+            if (!isUnregistered(err)) throw err
+          }
+        }
+        // else (or for a key whose setup never got that far) the email's account says
+        if (!found && !localKeyKnown) {
+          if (!signedIn) {
+            setNeedSignIn(true)
+            return
+          }
+          found = await lookupDriveIn(signedIn, address)
+        }
+        setNeedSignIn(false)
+        if (found && 'other' in found) {
+          // one drive per account: this email's is another wallet's
+          setOtherWallet(found.other.wallet)
+          adoptCard(null)
+          setHasBackup(null)
+          return
+        }
         adoptCard(found?.card ?? null)
         // a key on this device for another drive (e.g. one replaced on another device): restore this one instead
         if (found && local && !keyMatches(hexToBytes(local), found.card)) {
@@ -1006,7 +1015,17 @@ export default function App() {
         setBackupCheckError((err as Error).message ?? String(err))
       }
     },
-    [adoptCard]
+    [adoptCard, storageSignIn]
+  )
+
+  /** Signed in by email: find this wallet's drive in the account (or none yet). */
+  const onStorageSignIn = useCallback(
+    async (s: StorageSignIn) => {
+      setStorageSignIn(s)
+      log(`Signed in to 0G Storage as ${s.email}.`)
+      if (wallet) await checkBackup(wallet.address, s)
+    },
+    [wallet, checkBackup, log]
   )
 
   const adoptWallet = useCallback(
@@ -1109,9 +1128,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wallet?.address, masterKeyHex, card])
 
-  // Both balances read again every BALANCE_POLL_MS while this tab is shown
-  // (the wallet may spend outside the drive; rent lowers the storage
-  // balance), and on coming back to it (e.g. from the faucet).
+  // The wallet's balance and the storage standing read again every
+  // BALANCE_POLL_MS while this tab is shown (the wallet may spend outside
+  // the drive; the account may run out, or be funded), and on coming back.
   const walletSigner = wallet?.signer
   useEffect(() => {
     const signer = walletSigner
@@ -1119,7 +1138,7 @@ export default function App() {
     const read = () => {
       if (document.visibilityState !== 'visible') return
       void refreshWalletBalance(signer)
-      if (masterKeyHex) refreshBalance(hexToBytes(masterKeyHex))
+      if (masterKeyHex) refreshStanding(hexToBytes(masterKeyHex))
     }
     const timer = setInterval(read, BALANCE_POLL_MS)
     document.addEventListener('visibilitychange', read)
@@ -1127,7 +1146,7 @@ export default function App() {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', read)
     }
-  }, [walletSigner, readOnly, masterKeyHex, refreshWalletBalance, refreshBalance])
+  }, [walletSigner, readOnly, masterKeyHex, refreshWalletBalance, refreshStanding])
 
   useEffect(() => {
     const offChain = onChainChanged(() => window.location.reload())
@@ -1147,24 +1166,40 @@ export default function App() {
   }, [log])
 
   /**
-   * Set up this wallet's drive for the key on this device (created now when
-   * there is none): 3 signatures and the first deposit, then the first root.
-   * Run again after an interruption, it finishes (an account already funded
-   * isn't funded twice).
+   * The drive key on this device (created now when there is none), its
+   * storage key registered in the signed-in account. Without a sign-in, a
+   * key already registered (an interrupted setup) is enough.
+   */
+  const keyForSetup = useCallback(async (address: string): Promise<string | null> => {
+    if (!getMasterKeyHex(address)) createMasterKey(address)
+    const keyHex = getMasterKeyHex(address)!
+    if (storageSignIn) {
+      setRestoreBusy('Registering your drive with 0G Storage…')
+      await registerDriveKey(storageSignIn, hexToBytes(keyHex))
+    } else if ((await standingOf(hexToBytes(keyHex))) === null) {
+      setNeedSignIn(true)
+      setRestoreError('Sign in to 0G Storage with your email first: your drive’s files belong to that account.')
+      return null
+    }
+    return keyHex
+  }, [storageSignIn])
+
+  /**
+   * Set up this wallet's drive: its key registered with 0G Storage, then 3
+   * signatures and the first root. Run again after an interruption, it
+   * finishes.
    */
   const createDrive = useCallback(async () => {
     if (!wallet) return
-    setRestoreBusy('Waiting for signature…')
+    setRestoreBusy('Preparing…')
     setRestoreError(null)
     try {
-      if (!getMasterKeyHex(wallet.address)) createMasterKey(wallet.address)
-      const keyHex = getMasterKeyHex(wallet.address)!
-      const { parseEther } = await import('ethers')
-      const c = await setupDrive(wallet.signer, wallet.address, hexToBytes(keyHex), parseEther(FIRST_DEPOSIT), setRestoreBusy)
+      const keyHex = await keyForSetup(wallet.address)
+      if (!keyHex) return
+      const c = await setupDrive(wallet.signer, wallet.address, hexToBytes(keyHex), setRestoreBusy)
       setMasterKeyHex(keyHex)
       adoptCard(c)
-      log(`Drive created: recovery, share key and a ${FIRST_DEPOSIT} 0G storage deposit (3 signatures, 1 transaction).`)
-      void refreshWalletBalance(wallet.signer, wallet.balance)
+      log('Drive created: recovery and share key (3 signatures).')
     } catch (err) {
       if (err instanceof UnstableSignatureError) setUnstableFor(wallet.address)
       setRestoreError((err as Error).message)
@@ -1172,11 +1207,11 @@ export default function App() {
     } finally {
       setRestoreBusy(null)
     }
-  }, [wallet, log, adoptCard, refreshWalletBalance])
+  }, [wallet, log, adoptCard, keyForSetup])
 
   /**
    * For a wallet whose signatures change: the drive with its key locked to a
-   * password only (D19): 1 signature and the first deposit, no share key.
+   * password only (D19): 1 signature, then the first root. No share key.
    */
   const createDriveWithPassword = useCallback(async () => {
     if (!wallet) return
@@ -1188,28 +1223,26 @@ export default function App() {
       setRestoreError('The two passwords don’t match.')
       return
     }
-    setRestoreBusy('Waiting for signature…')
+    setRestoreBusy('Preparing…')
     setRestoreError(null)
     try {
-      if (!getMasterKeyHex(wallet.address)) createMasterKey(wallet.address)
-      const keyHex = getMasterKeyHex(wallet.address)!
-      const { parseEther } = await import('ethers')
-      const c = await setupDriveWithPassword(wallet.signer, wallet.address, hexToBytes(keyHex), setupPw1, parseEther(FIRST_DEPOSIT), setRestoreBusy)
+      const keyHex = await keyForSetup(wallet.address)
+      if (!keyHex) return
+      const c = await setupDriveWithPassword(wallet.signer, wallet.address, hexToBytes(keyHex), setupPw1, setRestoreBusy)
       setMasterKeyHex(keyHex)
       adoptCard(c)
       setUnstableFor(null)
       setSetupPw1('')
       setSetupPw2('')
       setKeyFileNudge(true)
-      log(`Drive created with a recovery password and a ${FIRST_DEPOSIT} 0G storage deposit (1 signature, 1 transaction).`)
-      void refreshWalletBalance(wallet.signer, wallet.balance)
+      log('Drive created with a recovery password (1 signature).')
     } catch (err) {
       setRestoreError((err as Error).message)
       log(`Drive setup failed: ${(err as Error).message}`)
     } finally {
       setRestoreBusy(null)
     }
-  }, [wallet, setupPw1, setupPw2, log, adoptCard, refreshWalletBalance])
+  }, [wallet, setupPw1, setupPw2, log, adoptCard, keyForSetup])
 
   const restoreBySignature = useCallback(async () => {
     if (!wallet || !card) return
@@ -1280,51 +1313,6 @@ export default function App() {
     }
   }, [wallet, masterKeyHex, card, pw1, pw2, hasPassword, log, adoptCard])
 
-  /** Fund the drive's storage account from the wallet: one transaction. */
-  const topUp = useCallback(
-    async (suggested = FIRST_DEPOSIT): Promise<boolean> => {
-      if (!wallet || !masterKeyHex) return false
-      const { parseEther } = await import('ethers')
-      const weiOf = (amount: string) => {
-        try {
-          const wei = parseEther(amount)
-          return wei > 0n ? wei : null
-        } catch {
-          return null
-        }
-      }
-      const amount = await askText({
-        title: 'Deposit to your storage balance',
-        message: 'Your wallet will ask you to approve 1 transaction.',
-        action: 'Deposit',
-        input: {
-          label: 'Amount (0G)',
-          value: suggested,
-          inputMode: 'decimal',
-          check: (v) => (weiOf(v) === null ? 'Enter an amount of 0G above 0, like 0.1.' : null),
-        },
-      })
-      if (amount === null) return false
-      const wei = weiOf(amount)!
-      setDepositBusy('Approve in wallet…')
-      try {
-        const masterKey = hexToBytes(masterKeyHex)
-        const before = await balanceOf(masterKey).catch(() => null)
-        await deposit(wallet.signer, masterKey, wei, () => setDepositBusy('Depositing…'))
-        log(`Deposited ${amount} 0G to your storage balance.`)
-        setDepositBusy('Updating…')
-        await Promise.all([awaitDeposit(masterKey, before), refreshWalletBalance(wallet.signer, wallet.balance)])
-        return true
-      } catch (err) {
-        log(err instanceof DepositError ? (err as Error).message : `Deposit failed: ${(err as Error).message}`)
-        return false
-      } finally {
-        setDepositBusy(null)
-      }
-    },
-    [wallet, masterKeyHex, log, awaitDeposit, refreshWalletBalance]
-  )
-
   /** Open someone's drive read-only from its address + recovery password (lost wallet). */
   const recoverWithoutWallet = useCallback(async () => {
     const address = lostAddress.trim()
@@ -1332,10 +1320,11 @@ export default function App() {
       setLostError('Enter the wallet address the drive belongs to (0x…).')
       return
     }
+    if (!storageSignIn) return
     setLostError(null)
-    setLostBusy('Finding the drive backup…')
+    setLostBusy('Finding the drive…')
     try {
-      const res = await unlockWithPassword(address, lostPassword, () => setLostBusy('Unlocking…'))
+      const res = await unlockWithPassword(storageSignIn, address, lostPassword, () => setLostBusy('Unlocking…'))
       const { JsonRpcProvider, VoidSigner, formatEther, getAddress } = await import('ethers')
       const provider = new JsonRpcProvider(NETWORK.rpcUrl)
       const balance = await provider.getBalance(address).then(formatEther).catch(() => '0')
@@ -1361,7 +1350,7 @@ export default function App() {
     } finally {
       setLostBusy(null)
     }
-  }, [lostAddress, lostPassword, log, adoptCard])
+  }, [lostAddress, lostPassword, storageSignIn, log, adoptCard])
 
   const importKey = useCallback(() => {
     if (!wallet || !keyImport.trim()) return
@@ -1515,7 +1504,7 @@ export default function App() {
 
         const okIdx = res.files.map((r, i) => (r.ok ? i : -1)).filter((i) => i >= 0)
         res.files.forEach((r, i) => {
-          if (!r.ok) log(`${files[i].name} failed: ${isShortfall(r.error) ? 'your storage balance ran out — deposit, then upload it again' : r.error}`)
+          if (!r.ok) log(`${files[i].name} failed: ${storageRefusal(r.error) ?? r.error}`)
         })
         if (res.recordsStored) {
           setAll({ state: 'done', message: 'in your drive' }, (i) => okIdx.includes(i))
@@ -1532,7 +1521,7 @@ export default function App() {
           setAll({ state: 'done', message: 'in your drive' }, (i) => okIdx.includes(i))
         }
         await reloadDrive()
-        refreshBalance(hexToBytes(masterKeyHex))
+        refreshStanding(hexToBytes(masterKeyHex))
       } catch (err) {
         const msg = (err as Error).message
         // the files' records couldn't be saved (the files themselves stored)
@@ -1540,34 +1529,24 @@ export default function App() {
         log(`Upload failed: ${msg}`)
       }
     },
-    [wallet, masterKeyHex, log, reloadDrive, refreshBalance]
+    [wallet, masterKeyHex, log, reloadDrive, refreshStanding]
   )
 
   /** Upload one dropped batch (already queued) into `path`. */
   const runUpload = useCallback(
     async (store: DriveStore, path: string, items: QueueItem[], files: File[], replace: string[]) => {
       if (!wallet || !masterKeyHex) return
-      // an upload holds about a week of rent up front: top up first when the balance is short
-      const need = uploadNeed(files.reduce((n, f) => n + f.size, 0))
-      const have = await balanceOf(hexToBytes(masterKeyHex)).catch(() => null)
-      if (have !== null && have < need) {
-        const { formatEther } = await import('ethers')
-        const fmt = (wei: bigint) => Number(formatEther(wei)).toPrecision(2)
-        const ok =
-          (await askConfirm({
-            title: 'Storage balance too low',
-            message: `Your storage balance (${fmt(have)} 0G) is below the ~${fmt(need)} 0G ${files.length === 1 ? 'this file needs' : 'these files need'} up front (about a week of storage). Deposit now? (1 transaction in your wallet)`,
-            action: 'Deposit…',
-          })) && (await topUp(Number(formatEther(need * 10n > 10n ** 17n ? need * 10n : 10n ** 17n)).toString()))
-        if (!ok) {
-          const ids = new Set(items.map((i) => i.id))
-          setQueue((q) => q.map((x) => (ids.has(x.id) ? { ...x, state: 'error', message: 'storage balance too low — deposit, then upload again', percent: undefined } : x)))
-          return
-        }
+      // a stopped account (not funded, a budget spent) refuses every upload: say so before sending anything
+      if (standing?.verdict === 'stop') {
+        const ids = new Set(items.map((i) => i.id))
+        const why = standing.reason ? ` (${standing.reason})` : ''
+        setQueue((q) => q.map((x) => (ids.has(x.id) ? { ...x, state: 'error', message: `your 0G Storage account can’t store files now${why}`, percent: undefined } : x)))
+        log(`Upload stopped: your 0G Storage account can’t store files now${why}. On the testnet, 0G funds accounts: send them your account id (Storage, in the sidebar).`)
+        return
       }
       await uploadBatched(store, path, items, files, replace)
     },
-    [wallet, masterKeyHex, uploadBatched, topUp]
+    [wallet, masterKeyHex, uploadBatched, standing, log]
   )
 
   // Drops never get lost: each one is queued immediately (target folder
@@ -1765,8 +1744,6 @@ export default function App() {
 
   const openShare = useCallback((meta: FileMeta) => {
     setShareFor(meta)
-    setShareMode('A')
-    setShareRecipient('')
     setShareLink(null)
     setShareError(null)
   }, [])
@@ -1781,44 +1758,21 @@ export default function App() {
       if (!fileKey) throw new Error('cannot unwrap file key')
       const base = window.location.origin + window.location.pathname
 
-      if (shareMode === 'A') {
-        const link = base + buildShareLink({
-          v: 1, n: shareFor.name, m: shareFor.mime, z: shareFor.size,
-          r: shareFor.rootHashes, q: [],
-          k: bytesToHex(fileKey),
-        })
-        setShareLink(link)
-        log(`Share link created for ${shareFor.name}.`)
-      } else {
-        const recipient = shareRecipient.trim()
-        if (!/^0x[0-9a-fA-F]{40}$/.test(recipient)) {
-          throw new Error('enter a valid recipient address')
-        }
-        setShareBusy('Looking up recipient share key…')
-        const found = await lookupDrive(recipient, false)
-        if (!found) {
-          throw new Error('this address has no 0GDrive yet (the recipient needs to open 0GDrive and create one)')
-        }
-        const shareKey = found.card.shareKey
-        if (!shareKey) {
-          throw new Error('this address’s drive was set up with a recovery password only, so it can’t receive files by address: send a share link instead')
-        }
-        setShareBusy('Wrapping key…')
-        const wrapped = await wrapFileKeyToPubKey(shareKey, fileKey)
-        const link = base + buildEncryptedShareLink({
-          v: 1, n: shareFor.name, m: shareFor.mime, z: shareFor.size,
-          r: shareFor.rootHashes, q: [],
-          w: wrapped, to: recipient, d: 1, p: shareKey,
-        })
-        setShareLink(link)
-        log(`Encrypted share created for ${shortHash(recipient)}.`)
-      }
+      // sharing to a wallet address is hidden since Storage v0.2.0 (D48):
+      // a recipient's drive can't be found from their address any more
+      const link = base + buildShareLink({
+        v: 1, n: shareFor.name, m: shareFor.mime, z: shareFor.size,
+        r: shareFor.rootHashes, q: [],
+        k: bytesToHex(fileKey),
+      })
+      setShareLink(link)
+      log(`Share link created for ${shareFor.name}.`)
     } catch (err) {
       setShareError((err as Error).message)
     } finally {
       setShareBusy(null)
     }
-  }, [shareFor, shareMode, shareRecipient, masterKeyHex, fileKeyFor, log])
+  }, [shareFor, masterKeyHex, fileKeyFor, log])
 
   // ─── Drive ops (unchanged from M2) ───────────────────────────────────
 
@@ -2419,8 +2373,8 @@ export default function App() {
     onDeviceAi: !smart.enabled ? 'off' : smart.model.loading ? 'loading' : smart.model.error ? 'error' : 'ready',
     view: view === 'trash' ? 'trash' : 'drive',
     uploading: queue.some((q) => q.state !== 'done' && q.state !== 'error'),
-    // the storage balance pays for the drive; the wallet only for deposits
-    lowBalance: !!wallet && !readOnly && balance !== null && balance < 10n ** 16n,
+    // the storage account pays for the drive; stopped, it stores nothing
+    lowBalance: !!wallet && !readOnly && standing?.verdict === 'stop',
   })
   // what the Security section still lacks, for its folded heading (the rows' own words)
   const securityGaps: string[] = []
@@ -2801,6 +2755,17 @@ export default function App() {
             <div>
               <strong>Open a drive with its recovery password.</strong> Read-only: browse,
               preview and download your files. No wallet needed, nothing sent on-chain.
+              {!storageSignIn ? (
+                <>
+                  <p className="muted">First sign in to 0G Storage with the email your drive was set up with.</p>
+                  <StorageSignInForm onSignedIn={(s) => setStorageSignIn(s)} />
+                  <div className="banner-actions">
+                    <button className="btn" type="button" onClick={() => { setLostOpen(false); setLostError(null) }}>
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              ) : (
               <form
                 className="banner-actions"
                 onSubmit={(e) => {
@@ -2830,6 +2795,7 @@ export default function App() {
                   Cancel
                 </button>
               </form>
+              )}
               {lostError && <p className="error-text"><Icon name="alert" />{lostError}</p>}
             </div>
           )}
@@ -2848,8 +2814,8 @@ export default function App() {
         <div className="banner key">
           {hasBackup === null && backupCheckError ? (
             <div>
-              <strong>Couldn't check this account for an existing drive.</strong> The
-              chain query failed ({backupCheckError}). Retry before creating a new drive —
+              <strong>Couldn't check for an existing drive.</strong> 0G Storage didn’t
+              answer ({backupCheckError}). Retry before creating a new drive —
               a new drive would not open an existing one.
               <div className="banner-actions">
                 <button className="btn primary" onClick={() => wallet && void checkBackup(wallet.address)}>
@@ -2857,10 +2823,36 @@ export default function App() {
                 </button>
               </div>
             </div>
+          ) : otherWallet ? (
+            <div>
+              <strong>This email’s 0G Storage account has another wallet’s drive</strong> (
+              {shortHash(otherWallet)}). Connect that wallet to open it, or sign in with another
+              email to make a drive for this wallet.
+              <StorageSignInForm onSignedIn={onStorageSignIn} />
+            </div>
+          ) : needSignIn ? (
+            <div>
+              <strong>Sign in to 0G Storage.</strong> Your drive’s files are kept by your account
+              at 0G, which pays for the space they take. Enter your email: we’ll find your drive, or
+              set up a new one.
+              <StorageSignInForm onSignedIn={onStorageSignIn} />
+              {restoreError && <p className="error-text"><Icon name="alert" />{restoreError}</p>}
+              <details>
+                <summary className="muted">advanced: import a key file</summary>
+                <div className="banner-actions">
+                  <input
+                    className="key-input"
+                    placeholder="paste 0x… backup key"
+                    value={keyImport}
+                    onChange={(e) => setKeyImport(e.target.value)}
+                  />
+                  <button className="btn" onClick={importKey}>Import</button>
+                </div>
+              </details>
+            </div>
           ) : hasBackup === null ? (
             <div>
-              <strong>Looking for your drive…</strong> (checking this wallet’s storage
-              deposits on 0G)
+              <strong>Looking for your drive…</strong>
             </div>
           ) : hasBackup && card && !card.wrappedUnderSignature ? (
             <div>
@@ -2947,8 +2939,8 @@ export default function App() {
               <strong>{masterKeyHex ? 'Finish creating your drive.' : 'Create your drive.'}</strong> A key is
               generated in this browser; files are encrypted with it before ever leaving your device.
               Setup asks your wallet for 3 signatures (recovery and sharing, then linking your wallet to
-              your drive) and one deposit of {FIRST_DEPOSIT} 0G to your storage balance, which pays for
-              the space your files take.
+              your drive). Your files are kept by your 0G Storage account
+              {storageSignIn ? <> ({storageSignIn.email})</> : null}, which pays for the space they take.
               <div className="banner-actions">
                 <button className="btn primary" disabled={restoreBusy !== null} onClick={() => void createDrive()}>
                   {restoreBusy ?? (masterKeyHex ? 'Finish setup' : 'Create my drive')}
@@ -2977,8 +2969,7 @@ export default function App() {
                   <strong>Set up with a recovery password instead.</strong> Your drive key is locked
                   with this password and kept with your drive on 0G: it’s how you open the drive on
                   another device (or with its key file). Nobody can reset it. Setup asks for 1 signature
-                  (linking your wallet to your drive) and the {FIRST_DEPOSIT} 0G deposit. Others can’t
-                  send you files by your address; share links still work.
+                  (linking your wallet to your drive).
                   <div className="banner-actions">
                     <input
                       className="key-input"
@@ -3076,33 +3067,49 @@ export default function App() {
                 <SideSection
                   id="storage"
                   title="Storage"
-                  summary={balance === null ? null : <span className={balance < 10n ** 16n ? 'sec-off' : undefined}>{fmtBalance(balance)} 0G</span>}
+                  summary={standing === undefined ? null : standing?.verdict === 'serve' ? <SecOk>Active</SecOk> : <span className="sec-off">{standing ? 'Stopped' : 'Not set up'}</span>}
                   folded={folded.has('storage')}
                   onToggle={toggleSection}
                 >
                   <div className="sec-grid">
                     <SecRow
                       id="storage"
-                      hint="Your storage balance on 0G: it pays for the space your files take. Deposits come from your wallet."
+                      hint={
+                        standing?.verdict === 'stop'
+                          ? `Your 0G Storage account can’t store files now (${standing.reason ?? 'stopped'}). On the testnet, 0G funds accounts: send them your account id.`
+                          : 'Your 0G Storage account keeps your files and pays for the space they take. On the testnet, 0G funds it: send them your account id.'
+                      }
                       status={
-                        balance === null ? (
+                        standing === undefined ? (
                           <SecOff>Checking…</SecOff>
-                        ) : balance < 10n ** 16n ? (
-                          <SecOff>{fmtBalance(balance)} 0G</SecOff>
+                        ) : standing === null ? (
+                          <SecOff>Not set up</SecOff>
+                        ) : standing.verdict === 'serve' ? (
+                          <SecOk>Active</SecOk>
                         ) : (
-                          <SecOk>{fmtBalance(balance)} 0G</SecOk>
+                          <SecOff>Stopped{standing.reason ? ` · ${standing.reason}` : ''}</SecOff>
                         )
                       }
                       action={
-                        <button
-                          className="sec-action primary"
-                          onClick={() => void topUp()}
-                          disabled={depositBusy !== null}
-                          aria-label="Deposit to storage balance"
-                          title="1 transaction from your wallet"
-                        >
-                          {depositBusy ?? 'Deposit'}
-                        </button>
+                        standing ? (
+                          <button
+                            className="sec-action"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(standing.accountId).then(
+                                () => {
+                                  setAccountCopied(true)
+                                  setTimeout(() => setAccountCopied(false), 1500)
+                                },
+                                // no clipboard here: show the id to copy by hand
+                                () => log(`Your 0G Storage account id: ${standing.accountId}`)
+                              )
+                            }}
+                            aria-label="Copy your 0G Storage account id"
+                            title={standing.accountId}
+                          >
+                            {accountCopied ? 'Copied' : 'Copy account id'}
+                          </button>
+                        ) : null
                       }
                     />
                   </div>
@@ -4003,33 +4010,9 @@ export default function App() {
         <div className="modal-backdrop" {...closeOnBackdrop(() => setShareFor(null))}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>Share “{shareFor.name}”</h2>
-            <div className="share-modes">
-              <button
-                className={`btn small ${shareMode === 'A' ? 'primary' : ''}`}
-                onClick={() => { setShareMode('A'); setShareLink(null) }}
-              >
-                Secret link
-              </button>
-              <button
-                className={`btn small ${shareMode === 'B' ? 'primary' : ''}`}
-                onClick={() => { setShareMode('B'); setShareLink(null) }}
-              >
-                Encrypted to recipient
-              </button>
-            </div>
             <p className="muted">
-              {shareMode === 'A'
-                ? 'Anyone with the link can download and decrypt this one file. The key rides in the URL fragment and never touches a server.'
-                : 'The file key is locked to the recipient’s published share key — only their wallet can open the link (one signature, no transaction).'}
+              Anyone with the link can download and decrypt this one file. The key rides in the URL fragment and never touches a server.
             </p>
-            {shareMode === 'B' && (
-              <input
-                className="key-input wide"
-                placeholder="recipient address 0x…"
-                value={shareRecipient}
-                onChange={(e) => setShareRecipient(e.target.value)}
-              />
-            )}
             {shareError && <p className="error-text"><Icon name="alert" />{shareError}</p>}
             {shareLink && (
               <div className="share-link-box">
@@ -4048,7 +4031,7 @@ export default function App() {
             <div className="modal-actions">
               <button className="btn" onClick={() => setShareFor(null)}>Close</button>
               <button className="btn primary" disabled={shareBusy !== null} onClick={doShare}>
-                {shareBusy ?? (shareMode === 'A' ? 'Create link' : 'Wrap & create link')}
+                {shareBusy ?? 'Create link'}
               </button>
             </div>
           </div>

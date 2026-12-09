@@ -1,6 +1,6 @@
 // Categories in the browser (D35): headless Chromium + the dev server (or a
 // deployment), smart search on, with an injected wallet backed by a FRESH
-// key funded from .env's test wallet (the drive's setup deposit and gas, 6
+// key funded from .env's test wallet (the drive in the test account, 6
 // small uploads; files deleted and wallet refunded at the end). Checks:
 // the Tags view (categories in the code) groups the files by topic (found by the on-device
 // model) and by type; a chip lists its files with their folder; files
@@ -29,6 +29,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes, DriveStore, V2Backend } from '../core/dist/index.js'
 import { refund } from './lib/refund.mjs'
+import { createDrive, mockAccountService, revokeTestKeys, runFiles, signInByEmail } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -57,7 +58,7 @@ async function deleteDriveFiles(masterKeyHex) {
   if (!masterKeyHex) return
   const account = deriveStorageKey(hexToBytes(masterKeyHex))
   const relayer = new RelayerClient(V2_TESTNET)
-  const files = (await relayer.list(account.address, { limit: 100 }).catch(() => ({ files: [] }))).files
+  const files = await runFiles(relayer, account)
   for (const f of files) await relayer.delete(account, f.dataHash).catch(() => undefined)
   console.log(`${el()} deleted the drive's ${files.length} files`)
 }
@@ -65,6 +66,7 @@ async function deleteDriveFiles(masterKeyHex) {
 /** A browser context with the test wallet injected. */
 async function walletContext(opts) {
   const context = await browser.newContext(opts)
+  await mockAccountService(context)
   await context.exposeFunction('__eth', async (method, params) => {
     try {
       switch (method) {
@@ -173,7 +175,7 @@ const stored = async () => (await new DriveStore(new V2Backend(new RelayerClient
 try {
   await page.goto(base)
   await connectExtension(page)
-  await page.getByRole('button', { name: 'Create my drive' }).click({ timeout: 120_000 })
+  await createDrive(page)
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 5 * 60_000 })
   masterKeyHex = await page.evaluate((a) => localStorage.getItem('0gdrive:masterkey:' + a.toLowerCase()), wallet.address)
   mk = hexToBytes(masterKeyHex)
@@ -315,6 +317,7 @@ try {
   const phoneFrom = { ...prompts }
   await pp.goto(base)
   await connectExtension(pp)
+  await signInByEmail(pp)
   await pp.getByRole('button', { name: 'Restore my drive' }).tap({ timeout: 2 * 60_000 })
   await pp.locator('.nav-toggle').waitFor({ timeout: 5 * 60_000 })
   await pp.locator('.nav-toggle').tap()
@@ -424,5 +427,6 @@ try {
 if (errors.length) console.log(errors.join('\n'))
 const passed = results.filter((r) => r.ok).length
 console.log(`${passed}/${results.length} checks passed`)
+await revokeTestKeys()
 await refund(wallet, funder.address)
 process.exit(passed === results.length && errors.length === 0 ? 0 : 1)
