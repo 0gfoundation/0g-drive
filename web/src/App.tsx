@@ -65,6 +65,7 @@ import {
   setupDrive,
   setupDriveWithPassword,
   standingOf,
+  stoppedWords,
   storageRefusal,
   withPassword,
   UnstableSignatureError,
@@ -794,6 +795,12 @@ export default function App() {
   const [setupStanding, setSetupStanding] = useState<Standing | null | undefined>(undefined)
   /** the Add funds dialog (the sidebar's Storage) */
   const [fundsOpen, setFundsOpen] = useState(false)
+  /** the out-of-funds banner closed (×): until the next open, or until the account serves again */
+  const [stoppedBannerHidden, setStoppedBannerHidden] = useState(false)
+  // serving again: a later stop shows the banner again
+  useEffect(() => {
+    if (standing?.verdict === 'serve') setStoppedBannerHidden(false)
+  }, [standing])
   const [folded, setFolded] = useState<Set<string>>(loadFolded)
   const setSectionFolded = useCallback((id: string, fold: boolean) => {
     setFolded((prev) => {
@@ -1591,7 +1598,9 @@ export default function App() {
         const ids = new Set(items.map((i) => i.id))
         const why = standing.reason ? ` (${standing.reason})` : ''
         setQueue((q) => q.map((x) => (ids.has(x.id) ? { ...x, state: 'error', message: `your 0G Storage account can’t store files now${why}`, percent: undefined } : x)))
-        log(`Upload stopped: your 0G Storage account can’t store files now${why}. On the testnet, 0G funds accounts: send them your account id (Storage, in the sidebar).`)
+        const words = stoppedWords(standing)
+        log(`Upload stopped: ${words.title} ${words.fundable ? 'Add funds (top of the page, or Storage in the sidebar).' : words.detail}`)
+        setStoppedBannerHidden(false)
         return
       }
       await uploadBatched(store, path, items, files, replace)
@@ -3083,6 +3092,25 @@ export default function App() {
         </div>
       )}
 
+      {wallet && !readOnly && masterKeyHex && card && standing?.verdict === 'stop' && !stoppedBannerHidden && (
+        <div className="banner warn stopped-banner" role="status">
+          <Icon name="alert" />
+          <div className="stopped-text">
+            <strong>{stoppedWords(standing).title}</strong> {stoppedWords(standing).detail}
+          </div>
+          <div className="banner-actions">
+            {stoppedWords(standing).fundable && (
+              <button className="btn primary" onClick={() => setFundsOpen(true)}>
+                Add funds
+              </button>
+            )}
+            <button className="btn small" onClick={() => setStoppedBannerHidden(true)} aria-label="Hide this notice" title="Hide">
+              <Icon name="close" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <main className="main">
         <div className="layout">
         {navOpen && <div className="nav-backdrop" onClick={() => setNavOpen(false)} />}
@@ -3150,8 +3178,8 @@ export default function App() {
                       id="storage"
                       hint={
                         standing?.verdict === 'stop'
-                          ? `Your 0G Storage account can’t store files now (${standing.reason ?? 'stopped'}). On the testnet, 0G funds accounts: send them your account id.`
-                          : 'Your 0G Storage account keeps your files and pays for the space they take. On the testnet, 0G funds it: send them your account id.'
+                          ? `${stoppedWords(standing).title} ${stoppedWords(standing).detail}`
+                          : 'Your 0G Storage account keeps your files and pays for the space they take. Add funds by card below, or on the testnet send 0G your account id.'
                       }
                       status={
                         standing === undefined ? (

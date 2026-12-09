@@ -14,7 +14,11 @@
 //   after a reload (no sign-in) it asks to sign in, and refuses another
 //   email's account;
 // - 390 px: the panel and the dialog (a bottom sheet) fit, no sideways
-//   scroll, buttons at least 44 px tall.
+//   scroll, buttons at least 44 px tall;
+// - the drive's account stopped (D51): a banner over the drive says why,
+//   its Add funds opens the dialog, an upload is stopped before sending and
+//   points at it; × hides it, it goes once the account serves and comes back
+//   on the next stop; a spent budget shows when it resets, without Add funds.
 // The drive's files are deleted and the run's keys revoked at the end.
 //
 //   node scripts/test-account-funds.mjs [http://localhost:5173]
@@ -68,8 +72,10 @@ const STRIPE = 'https://checkout.stripe.test/c/pay/cs_test_fake1'
 const topups = []
 let looks = 0
 let paid = false
-/** the account stands at no funds until "paid" (then the relayer answers: the test account serves) */
+/** the account stands stopped until "paid" (then the relayer answers: the test account serves) */
 let unfunded = true
+/** why it stands stopped */
+let stopWith = { reason: 'no_funds' }
 /** /v1/accounts answers another account (another email's) */
 let otherAccount = false
 const json = (route, status, body, headers = {}) => route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) })
@@ -95,7 +101,7 @@ await context.route(`${V2_TESTNET.relayer}/v1/standing**`, async (route) => {
   if (!unfunded) return route.fallback()
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET' }
   if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
-  return json(route, 200, { accountId, principalId: 'p', keyId: 'k', verdict: 'stop', reason: 'no_funds' }, cors)
+  return json(route, 200, { accountId, principalId: 'p', keyId: 'k', verdict: 'stop', ...stopWith }, cors)
 })
 await context.route('https://checkout.stripe.test/**', (route) =>
   route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Stripe stand-in</title><p>card page</p>' })
@@ -261,6 +267,42 @@ try {
   await dialog.getByRole('button', { name: 'Sign in' }).click()
   const form = await dialog.getByRole('button', { name: 'Add funds by card' }).waitFor({ timeout: 30_000 }).then(() => true, () => false)
   check('…signed in to the drive’s own account, the card form shows', form)
+  await page.keyboard.press('Escape')
+
+  // ── the account stops: the banner over the drive
+  unfunded = true
+  await page.reload()
+  const banner = page.locator('.stopped-banner')
+  await banner.waitFor({ timeout: 3 * 60_000 })
+  const b1 = { text: /run out of funds/.test(await banner.textContent()), add: await banner.getByRole('button', { name: 'Add funds' }).isVisible() }
+  await banner.getByRole('button', { name: 'Add funds' }).click()
+  await dialog.waitFor()
+  b1.dialog = /can’t store files now/.test(await dialog.textContent())
+  await page.keyboard.press('Escape')
+  check('stopped: a banner says the account ran out of funds; its Add funds opens the dialog', b1.text && b1.add && b1.dialog, JSON.stringify(b1))
+
+  await page.setInputFiles('.dropzone input[type=file]', [{ name: 'stopped.txt', mimeType: 'text/plain', buffer: Buffer.from('not sent\n') }])
+  const told = await page.locator('.activity li', { hasText: 'Upload stopped' }).first().waitFor({ timeout: 30_000 }).then(() => true, () => false)
+  const said = told ? await page.locator('.activity li', { hasText: 'Upload stopped' }).first().textContent() : ''
+  check('an upload is stopped before sending, and the log points at Add funds', told && /run out of funds/.test(said) && /Add funds/.test(said), said)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(300)
+  const phone3 = await fits390('.stopped-banner')
+  check('390 px: the banner fits, no sideways scroll, its buttons 44 px tall', phone3.inside && phone3.tall && phone3.scroll <= 0, JSON.stringify(phone3))
+  await page.setViewportSize({ width: 1280, height: 900 })
+
+  await banner.getByRole('button', { name: 'Hide this notice' }).click()
+  const hidden = !(await banner.count())
+  // serving again (the next read, ≤ 30 s), then a budget spent: the banner is back, with when it resets
+  unfunded = false
+  await page.waitForFunction(() => /Active/.test(document.querySelector('.sec-row[data-row="storage"] .sec-status')?.textContent ?? ''), null, { timeout: 60_000 })
+  stopWith = { reason: 'key_budget', resetsAt: Math.floor(Date.now() / 1000) + 3 * 86400 }
+  unfunded = true
+  await banner.waitFor({ timeout: 60_000 })
+  const b2 = { text: await banner.textContent(), add: await banner.getByRole('button', { name: 'Add funds' }).count() }
+  check('× hides it; serving again and stopped on a budget, it is back: when the budget resets, no Add funds',
+    hidden && /budget is spent until/.test(b2.text) && b2.add === 0, JSON.stringify({ hidden, ...b2 }))
 } catch (e) {
   check('run completed', false, e.message.split('\n').slice(0, 6).join(' | '))
 } finally {

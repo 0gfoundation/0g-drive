@@ -74,7 +74,7 @@ Then open <http://localhost:5173> in a browser with a wallet extension installed
 | `npm run test:svg` | SVG thumbnails, including that an SVG's scripts and external images never load |
 | `npm run test:pdf-thumbs` | PDF thumbnails: the first page, stored at upload or drawn later for older PDFs; sharp grid tiles with a PDF badge |
 | `npm run test:foldable-sections` | Sidebar sections fold from their headings, keep a summary, stay folded after a reload, and unfold when the assistant points inside |
-| `npm run test:account-funds [url]` | An unfunded account before Create: its id to copy, Add funds, Create held back; a card top-up opens Stripe’s page in a new tab and Create returns once paid; the sidebar’s Add funds dialog, its sign-in and 390 px (0G Pay and the unfunded account stood in for: no card charged) |
+| `npm run test:account-funds [url]` | An unfunded account before Create: its id to copy, Add funds, Create held back; a card top-up opens Stripe’s page in a new tab and Create returns once paid; the sidebar’s Add funds dialog and its sign-in; the banner when the account stops (out of funds, a spent budget); 390 px (0G Pay and the unfunded account stood in for: no card charged) |
 | `npm run test:dialog-backdrop` | Dialogs stay open when a drag (selecting a field's text) ends outside them; a click outside still closes them |
 | `npm run test:deletion` | Real deletion on 0G (node): delete forever, empty trash, trash expiry, the leftover sweep and its safeguards |
 | `npm run test:trash` | The Trash screen: 30-day note and days left, Delete forever on a selection, Empty trash, bytes gone from 0G, 390 px |
