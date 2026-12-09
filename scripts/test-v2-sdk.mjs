@@ -1,0 +1,114 @@
+// The drive's own V2 client (core/v2relayer.ts) against 0G's published
+// Node.js SDK (@0glabs/0g-storage-v2-ts-sdk, a dev dependency), on the
+// testnet: the same network constants, the same standing for one key, files
+// either one stores read back by the other byte for byte under the same data
+// hash, the same listing, and each deleting the other's files. A protocol
+// change the SDK follows and the drive doesn't fails here. One fresh storage
+// key, registered in the test account (scripts/v2-account.mjs), used by
+// both; the run's files are deleted and the key revoked at the end.
+//   node scripts/test-v2-sdk.mjs
+import { ethers } from 'ethers'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { StorageClient, TESTNET } from '@0glabs/0g-storage-v2-ts-sdk'
+import { RelayerClient, V2_TESTNET, hashBlob } from '../core/dist/index.js'
+import { registerTestKey, runFiles } from './lib/account.mjs'
+
+const t0 = Date.now()
+const stamp = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`
+let passed = 0
+let failed = 0
+function check(name, ok, detail = '') {
+  if (ok) passed++
+  else failed++
+  console.log(`${stamp()} ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
+}
+const MiB = 1 << 20
+const random = (n) => {
+  const b = new Uint8Array(n)
+  for (let at = 0; at < n; at += 65536) crypto.getRandomValues(b.subarray(at, Math.min(at + 65536, n)))
+  return b
+}
+const same = (a, b) => a.length === b.length && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
+
+// ── the network: what the SDK is configured with is what the drive signs under
+check('the same testnet: relayer, account service, chain and StoragePayouts',
+  V2_TESTNET.relayer === TESTNET.relayer &&
+    V2_TESTNET.accountService === TESTNET.accountService &&
+    V2_TESTNET.chainId === TESTNET.chainId &&
+    V2_TESTNET.storagePayouts.toLowerCase() === TESTNET.storagePayouts.toLowerCase(),
+  JSON.stringify({ relayer: TESTNET.relayer, accountService: TESTNET.accountService, chainId: TESTNET.chainId, storagePayouts: TESTNET.storagePayouts }))
+
+const key = ethers.Wallet.createRandom()
+const { revoke } = await registerTestKey(key, '0gdrive-test-sdk')
+const ours = new RelayerClient(V2_TESTNET)
+const sdk = await StorageClient.connect({ userKey: key.privateKey, relayer: TESTNET.relayer })
+const dir = await mkdtemp(join(tmpdir(), '0gdrive-sdk-'))
+console.log(`Storage key: ${key.address}`)
+
+/** the run's files, by who stored them: { name, bytes, dataHash } */
+const bySdk = []
+const byUs = []
+
+try {
+  // ── standing: one key, one account, one answer
+  const [a, b] = await Promise.all([ours.standing(key), sdk.balance()])
+  check('standing: the same account, principal, key and verdict',
+    a.accountId === b.accountId && a.principalId === b.principalId && a.keyId === b.keyId && a.verdict === b.verdict,
+    `${a.verdict}${a.reason ? ` (${a.reason})` : ''} / ${b.verdict}${b.reason ? ` (${b.reason})` : ''}`)
+  if (a.verdict !== 'serve') throw new Error(`the test account is stopped (${a.reason}): have 0G fund it`)
+
+  // ── the SDK stores, the drive reads: sizes around the 1 MiB chunk
+  for (const [name, n] of [['tiny', 37], ['one chunk', MiB], ['2.5 chunks', 2.5 * MiB + 11]]) {
+    const bytes = random(n)
+    const mine = await hashBlob(new Blob([bytes]), MiB)
+    bySdk.push({ name, bytes, dataHash: mine.dataHash }) // before the upload: cleanup deletes it whatever happens
+    const up = await sdk.upload(bytes)
+    const dataHash = up.dataHash.replace(/^0x/, '')
+    check(`${name} (${n} B) stored by the SDK: the drive's data hash is the SDK's`, mine.dataHash === dataHash, dataHash)
+    const { blob } = await ours.download(dataHash, { size: n })
+    check(`…and the drive downloads it whole`, same(new Uint8Array(await blob.arrayBuffer()), bytes))
+  }
+
+  // ── the drive stores, the SDK reads
+  for (const [name, n] of [['empty', 0], ['3.3 MiB', Math.round(3.3 * MiB)]]) {
+    const bytes = random(n)
+    byUs.push({ name, bytes, dataHash: (await hashBlob(new Blob([bytes]), MiB)).dataHash })
+    const up = await ours.upload(key, new Blob([bytes]))
+    const path = join(dir, up.dataHash)
+    await sdk.download(up.dataHash, path)
+    check(`${name} stored by the drive: the SDK downloads it whole (and checks its data hash)`, same(await readFile(path), bytes), up.dataHash)
+    const status = await sdk.fileStatus(up.dataHash).catch((e) => ({ status: `error: ${e.message}` }))
+    check('…and the network has it available, its size as stored', status.status === 'AVAILABLE' && Number(status.size) === n, `${status.status} ${status.size ?? ''}`)
+  }
+
+  // ── listing: the same files, the same order
+  const all = [...bySdk, ...byUs].map((f) => f.dataHash)
+  const [l1, l2] = await Promise.all([runFiles(ours, key), sdk.listFiles({ limit: 100 })])
+  const theirs = l2.files.map((f) => f.dataHash.replace(/^0x/, ''))
+  const ourList = l1.map((f) => f.dataHash)
+  const run = (list) => list.filter((h) => all.includes(h))
+  check('listing: both list every file of the run, newest first, in the same order',
+    all.every((h) => ourList.includes(h)) && JSON.stringify(run(ourList)) === JSON.stringify(run(theirs)),
+    `${run(ourList).length} of ${all.length}`)
+
+  // ── delete: each deletes what the other stored
+  for (const f of byUs) await sdk.delete(f.dataHash)
+  for (const f of bySdk) await ours.delete(key, f.dataHash)
+  const after = await Promise.all([runFiles(ours, key), sdk.listFiles({ limit: 100 })])
+  const left = [...after[0].map((f) => f.dataHash), ...after[1].files.map((f) => f.dataHash.replace(/^0x/, ''))].filter((h) => all.includes(h))
+  check('delete: the SDK deletes the drive\'s files and the drive the SDK\'s; neither lists them', left.length === 0, left.join(', '))
+} catch (e) {
+  check('run completed', false, e.message)
+} finally {
+  // whatever a failure left: this suite's files only (the test account holds other runs' too)
+  for (const f of [...bySdk, ...byUs]) await ours.delete(key, f.dataHash).catch(() => undefined)
+  await sdk.close()
+  await rm(dir, { recursive: true, force: true })
+  await revoke()
+}
+
+console.log(`${passed}/${passed + failed} checks passed`)
+console.log(failed ? `${failed} FAILED` : 'V2 SDK CONFORMANCE PASSED ✓')
+process.exitCode = failed ? 1 : 0

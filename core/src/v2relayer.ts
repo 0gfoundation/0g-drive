@@ -3,17 +3,18 @@ import { hkdf } from '@noble/hashes/hkdf'
 import { sha256 } from '@noble/hashes/sha256'
 
 /**
- * 0G Storage V2 through the relayer's HTTP API (proof of concept).
+ * 0G Storage V2 through the relayer's HTTP API, as 0G's SDK guide
+ * describes it for web pages ("From a browser: the relayer's HTTP API" in
+ * @0glabs/0g-storage-v2-ts-sdk's README; the SDK itself runs in Node only).
  *
  * The relayer takes each upload once over HTTPS and writes every replica;
- * reads and listings are open. What changes state carries an EIP-712
- * statement signed by the account that owns and pays for the file:
- *   Upload(bytes32 dataHash, uint64 fileSize, uint64 signedAt)
- *   Delete(bytes32 dataHash, uint64 signedAt)
- * accepted within 15 minutes of signedAt on the relayer's clock, so a
- * long upload signs again. The account is a storage key derived from the
- * drive master key (see v2account.ts), so nothing prompts; the wallet only
- * funds it in the PaymentVault.
+ * downloads are open. What changes state, and listing and standing, carries
+ * an EIP-712 statement signed by a storage key of the account that owns and
+ * pays for the file (Upload, Delete, HotDownload, List, Standing), accepted
+ * within 15 minutes of signedAt on the relayer's clock, so a long upload
+ * signs again. The drive's key is derived from the drive master key (see
+ * v2account.ts) and registered in the user's account (accountservice.ts),
+ * so nothing prompts. scripts/test-v2-sdk.mjs holds this client to the SDK.
  *
  * Browser-only APIs it needs (fetch, Blob, WebCrypto) are in Node 22 too.
  */

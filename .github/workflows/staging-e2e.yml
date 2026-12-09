@@ -47,6 +47,8 @@ jobs:
         run: >-
           printf 'PRIVATE_KEY=%s\nZG_ROUTER_API_KEY=%s\nZG_ACCOUNT_MGMT_KEY=%s\nZG_ACCOUNT_ID=%s\nZG_ACCOUNT_PRINCIPAL=%s\n'
           "$TEST_WALLET_KEY" "$ZG_ROUTER_API_KEY" "$ZG_ACCOUNT_MGMT_KEY" "$ZG_ACCOUNT_ID" "$ZG_ACCOUNT_PRINCIPAL" > .env
+      # the drive's V2 client against 0G's published SDK (no browser)
+      - run: node scripts/test-v2-sdk.mjs
       - run: node scripts/test-browser-e2e.mjs "$STAGING_URL"
       - run: node scripts/test-password-recovery.mjs "$STAGING_URL"
       - if: github.event.schedule == '0 4 * * 1' || inputs.assistant
