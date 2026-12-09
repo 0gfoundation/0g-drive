@@ -571,3 +571,14 @@ An account with no funds couldn't create a drive (its first root can't be stored
 - The "no funds" refusal now says Add funds (Storage, in the sidebar), or send 0G the account id.
 
 Tests: `scripts/test-account-funds.mjs` stands in for the top-up and for an unfunded account (the test account is funded, and no card is charged); it checks the relay's routes, the start screen's panel and held-back Create, the amount, the new tab and the request, Create coming back once paid, the sidebar dialog with and without a sign-in, and 390 px. A real payment on the testnet is checked by hand.
+
+### D51 — A banner when the account stops (user decision, 2026-12-09)
+
+Once a drive existed, a stopped account showed only in the sidebar's Storage section (which can be folded) and in the log after a refused upload, whose words still pointed at the testnet's "send 0G your account id". The standing gives no balance, so the drive can't warn ahead of a stop; the user chose a banner once it has stopped.
+
+- **The banner** sits over the drive, with the page's other banners, while the standing the drive reads (at open, then every 30 s while shown) is `stop`; only the drive's owner sees it, not a read-only share. It says why in words (`stoppedWords` in `web/src/v2drive.ts`): out of funds (`no_funds`, `runway`) and a sponsor that no longer covers it come with **Add funds**, the D50 dialog; a spent budget says when it resets (`resets_at`) and has no Add funds, since funds don't lift a budget; `pay_conflict` and `closed` say what they are.
+- **×** hides it until the drive is opened again, or until the account serves and then stops again.
+- **A refused upload** says the same words in the log, and points at Add funds when funds are the way back; the Storage section's text does too.
+- It doesn't say files stay readable: downloads need no account, but opening the drive lists its files with a signed request, not checked on a stopped account.
+
+Tests: `scripts/test-account-funds.mjs` stands the account in as stopped after the drive is made: the banner and its Add funds, an upload stopped before sending, 390 px, × then serving again, and a spent budget (its reset time, no Add funds).

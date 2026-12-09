@@ -258,4 +258,33 @@ export function storageRefusal(err: unknown): string | null {
   }
 }
 
+/**
+ * A stopped standing in words, for the banner over the drive (D51): what
+ * stopped it, what that means for the drive, and whether adding funds is
+ * the way back.
+ */
+export function stoppedWords(standing: Standing): { title: string; detail: string; fundable: boolean } {
+  // resets_at: seconds on the account service (milliseconds accepted too)
+  const at = standing.resetsAt ? (standing.resetsAt < 1e12 ? standing.resetsAt * 1000 : standing.resetsAt) : 0
+  const until = at ? ` until ${new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : ''
+  switch (standing.reason) {
+    case 'no_funds':
+    case 'runway':
+      return { title: 'Your 0G Storage account has run out of funds.', detail: 'New uploads are paused until you add funds.', fundable: true }
+    case 'account_budget':
+    case 'principal_budget':
+    case 'key_budget':
+      return { title: `Your 0G Storage account’s budget is spent${until}.`, detail: 'New uploads are paused until it resets, or the account’s owner raises it.', fundable: false }
+    case 'sponsor_cap':
+    case 'sponsor_ending':
+      return { title: 'Your 0G Storage account’s sponsor no longer covers it.', detail: 'New uploads are paused until you add funds.', fundable: true }
+    case 'pay_conflict':
+      return { title: 'Your 0G Storage account’s payments need a look from 0G.', detail: 'New uploads are paused. Send 0G your account id (Storage, in the sidebar).', fundable: false }
+    case 'closed':
+      return { title: 'Your 0G Storage account is closed.', detail: 'It can’t store files anymore.', fundable: false }
+    default:
+      return { title: `Your 0G Storage account can’t store files now (${standing.reason ?? 'stopped'}).`, detail: 'New uploads are paused.', fundable: true }
+  }
+}
+
 export { UnstableSignatureError }

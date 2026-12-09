@@ -484,6 +484,18 @@ a:hover {
 .funds-modal:focus {
   outline: none;
 }
+/* the account stopped (D51): over the drive until it serves again */
+.stopped-banner > .ico {
+  flex: none;
+  color: var(--warn);
+}
+.stopped-text {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.stopped-banner .banner-actions {
+  margin-top: 0;
+}
 .account-funds .small-print {
   text-align: left;
 }
@@ -494,6 +506,17 @@ a:hover {
   .funds-form .btn,
   .funds-wait .btn {
     flex: 1;
+    min-height: 44px;
+  }
+  .stopped-banner .banner-actions {
+    flex: 1 1 100%;
+  }
+  .stopped-banner .btn.primary {
+    flex: 1;
+    min-height: 44px;
+  }
+  .stopped-banner .btn.small {
+    min-width: 44px;
     min-height: 44px;
   }
   .funds-amount {
