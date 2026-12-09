@@ -503,7 +503,7 @@ a:hover {
     flex: 1;
     width: auto;
     min-height: 44px;
-    font-size: 16px; /* no zoom on focus (iOS) */
+    font-size: var(--fs-lg); /* 16px: no zoom on focus (iOS) */
   }
 }
 .error-text {
