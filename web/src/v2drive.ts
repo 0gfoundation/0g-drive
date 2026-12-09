@@ -76,6 +76,21 @@ export async function lookupDriveIn(s: StorageSignIn, address: string) {
   return findDriveIn(V2, relayer, await finder(s), address)
 }
 
+/** The signed-in account's standing (serve, or stop and why), before it holds a drive: read with the sign-in's session key. */
+export async function accountStanding(s: StorageSignIn): Promise<Standing> {
+  return relayer.standing(await finder(s))
+}
+
+/** A card top-up of `cents` for the signed-in account: Stripe's checkout id and card page (D50). */
+export function startTopUp(s: StorageSignIn, cents: number) {
+  return s.service.startTopUp(s.account.id, cents * 10_000, crypto.randomUUID())
+}
+
+/** Whether that top-up is paid. */
+export async function topUpPaid(s: StorageSignIn, id: string): Promise<boolean> {
+  return (await s.service.topUp(s.account.id, id)).paid
+}
+
 /** The wallet's drive from the drive key on this device, or null (none yet: setup unfinished). */
 export function lookupDriveByKey(address: string, masterKey: Uint8Array) {
   return findDriveByKey(V2, relayer, address, masterKey)
@@ -226,7 +241,7 @@ export function storageRefusal(err: unknown): string | null {
   switch (err.accountReason) {
     case 'no_funds':
     case 'runway':
-      return 'Your 0G Storage account has no funds for this yet. On the testnet, 0G funds accounts: send them your account id (Storage, in the sidebar).'
+      return 'Your 0G Storage account has no funds for this yet. Add funds by card (Storage, in the sidebar), or on the testnet send 0G your account id to fund it.'
     case 'email_required':
       return 'Your 0G Storage account needs an email login before it can store files.'
     case 'key_unknown':

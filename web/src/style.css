@@ -440,6 +440,72 @@ a:hover {
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
+/* the account's funds (D50): before Create, and in the Add funds dialog */
+.setup-funds {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.setup-funds p {
+  margin: 0 0 8px;
+}
+.funds-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.funds-id code {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  /* no width of its own: a long id shortens with "…" rather than widen the panel */
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}
+.funds-id .btn {
+  flex: none;
+}
+.funds-wait {
+  margin-top: 8px;
+}
+.funds-amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.funds-amount .key-input {
+  width: 110px;
+}
+.funds-modal:focus {
+  outline: none;
+}
+.account-funds .small-print {
+  text-align: left;
+}
+@media (max-width: 520px) {
+  .funds-id .btn {
+    min-height: 44px;
+  }
+  .funds-form .btn,
+  .funds-wait .btn {
+    flex: 1;
+    min-height: 44px;
+  }
+  .funds-amount {
+    flex: 1 1 100%;
+  }
+  .funds-amount .key-input {
+    flex: 1;
+    width: auto;
+    min-height: 44px;
+    font-size: 16px; /* no zoom on focus (iOS) */
+  }
+}
 .error-text {
   color: var(--danger);
   font-size: var(--fs-sm);

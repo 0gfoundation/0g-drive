@@ -1,13 +1,16 @@
 // /_account/v1/…: relay to the 0G account service, which answers no CORS,
 // so a page can't call it itself (core/src/accountservice.ts). The drive
 // signs in by an emailed code, registers its storage key and, on a new
-// device, a session key to find the drive (docs/decisions.md D48).
+// device, a session key to find the drive (docs/decisions.md D48); and adds
+// funds to the account by card: a top-up opens 0G Pay's Stripe checkout
+// for it, read back to see it paid (D50).
 //
 // On Vercel this is a function (web/vercel.json rewrites /_account/… to
 // /api/account?path=…); the dev server runs the same handler (vite.config.ts).
 // Stores and logs nothing: the session token passes through in the
 // Authorization header, as the page sent it. Only the routes the drive
-// uses, and only storage keys: no management keys, members or money.
+// uses, and only storage keys: no management keys or members; of money,
+// a card top-up and its status alone.
 
 const SERVICE = 'https://galileo-account-server.0g.ai'
 const MAX_BODY = 16 * 1024
@@ -20,6 +23,8 @@ const ROUTES: [string, RegExp][] = [
   ['POST', /^\/v1\/keys\/nonce$/],
   ['POST', /^\/v1\/accounts\/[\w-]+\/(keys|session-keys)$/],
   ['DELETE', /^\/v1\/keys\/[\w-]+$/],
+  ['POST', /^\/v1\/accounts\/[\w-]+\/topups$/],
+  ['GET', /^\/v1\/accounts\/[\w-]+\/topups\/cs_(test|live)_\w+$/],
 ]
 
 const deny = (status: number) => new Response(null, { status })
@@ -36,17 +41,31 @@ function storageKeyOnly(path: string, body: string): boolean {
   }
 }
 
+/** A top-up names an amount and nothing else. */
+function amountOnly(path: string, body: string): boolean {
+  if (!path.endsWith('/topups')) return true
+  try {
+    const b = JSON.parse(body) as Record<string, unknown>
+    return Object.keys(b).join() === 'amount_micros' && Number.isSafeInteger(b.amount_micros) && (b.amount_micros as number) > 0
+  } catch {
+    return false
+  }
+}
+
 async function relay(request: Request): Promise<Response> {
   const path = '/' + (new URL(request.url).searchParams.get('path') ?? '')
   if (path.includes('..') || !ROUTES.some(([m, re]) => m === request.method && re.test(path))) return deny(404)
   if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) return deny(413)
   const body = request.method === 'POST' ? await request.text() : undefined
   if (body && body.length > MAX_BODY) return deny(413)
-  if (request.method === 'POST' && !storageKeyOnly(path, body ?? '')) return deny(403)
+  if (request.method === 'POST' && !(storageKeyOnly(path, body ?? '') && amountOnly(path, body ?? ''))) return deny(403)
 
   const headers: Record<string, string> = {}
   const auth = request.headers.get('authorization')
   if (auth) headers.authorization = auth
+  // a top-up's retry answers the same checkout
+  const idem = request.headers.get('idempotency-key')
+  if (idem && /^[\w-]{1,255}$/.test(idem)) headers['idempotency-key'] = idem
   if (body) headers['content-type'] = 'application/json'
   let up: Response
   try {

@@ -33,7 +33,7 @@ You get the usual drive features: folders, drag-and-drop upload, preview, downlo
 | Preview | Images, PDF, text and code, audio and video, decrypted in the browser |
 | Sharing | Secret links for anyone; wallet-locked links for a specific recipient |
 | Security | Key backup locked to your wallet (or to a password, for wallets whose signatures change), recovery password, offline key file, share key for receiving locked links |
-| Storage | Your 0G Storage account (an email sign-in; on testnet, 0G funds it) pays for your files; delete forever stops it. Every change appears all at once or not at all |
+| Storage | Your 0G Storage account (an email sign-in; add funds by card, or on testnet 0G funds it) pays for your files; delete forever stops it. Every change appears all at once or not at all |
 | AI | On-device semantic search and organization; isolated help assistant that cites its sources |
 | Mobile | Every screen adapts to phone width |
 
@@ -59,7 +59,7 @@ npm run net-check        # verify 0G indexer endpoints are reachable (no wallet 
 npm run dev              # build core + start the drive (:5173) and the assistant (:3000)
 ```
 
-Then open <http://localhost:5173> in a browser with a wallet extension installed (MetaMask, Rabby or any other Ethereum wallet), or connect a phone wallet with WalletConnect (set `VITE_WALLETCONNECT_PROJECT_ID` in `web/.env.local`, from dashboard.reown.com). To store files you sign in to 0G Storage with your email; on testnet, 0G funds the account (send them the account id from the sidebar's Storage row).
+Then open <http://localhost:5173> in a browser with a wallet extension installed (MetaMask, Rabby or any other Ethereum wallet), or connect a phone wallet with WalletConnect (set `VITE_WALLETCONNECT_PROJECT_ID` in `web/.env.local`, from dashboard.reown.com). To store files you sign in to 0G Storage with your email; the account needs funds first: **Add funds** pays by card, or on testnet 0G funds it (send them the account id the start screen shows).
 
 ### Scripts
 
@@ -74,6 +74,7 @@ Then open <http://localhost:5173> in a browser with a wallet extension installed
 | `npm run test:svg` | SVG thumbnails, including that an SVG's scripts and external images never load |
 | `npm run test:pdf-thumbs` | PDF thumbnails: the first page, stored at upload or drawn later for older PDFs; sharp grid tiles with a PDF badge |
 | `npm run test:foldable-sections` | Sidebar sections fold from their headings, keep a summary, stay folded after a reload, and unfold when the assistant points inside |
+| `npm run test:account-funds [url]` | An unfunded account before Create: its id to copy, Add funds, Create held back; a card top-up opens Stripe’s page in a new tab and Create returns once paid; the sidebar’s Add funds dialog, its sign-in and 390 px (0G Pay and the unfunded account stood in for: no card charged) |
 | `npm run test:dialog-backdrop` | Dialogs stay open when a drag (selecting a field's text) ends outside them; a click outside still closes them |
 | `npm run test:deletion` | Real deletion on 0G (node): delete forever, empty trash, trash expiry, the leftover sweep and its safeguards |
 | `npm run test:trash` | The Trash screen: 30-day note and days left, Delete forever on a selection, Empty trash, bytes gone from 0G, 390 px |
