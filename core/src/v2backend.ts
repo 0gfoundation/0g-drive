@@ -197,9 +197,9 @@ const asBlob = (data: Blob | Uint8Array) => (data instanceof Uint8Array ? new Bl
 
 /**
  * 0G Storage V2 through the relayer (v2relayer.ts). No transactions: the
- * storage account (derived from the drive key, see v2account.ts) signs statements
- * locally, and its balance in the PaymentVault pays rent. See D18 in
- * docs/decisions.md.
+ * storage key (derived from the drive key, see v2account.ts) signs statements
+ * locally, and the user's account at the 0G account service pays rent. See
+ * D18 and D48 in docs/decisions.md.
  *
  * Listings are encrypted files; a root (also encrypted) names the current
  * version of each, and is found as the newest of the account's files that
