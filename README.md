@@ -69,7 +69,7 @@ Then open <http://localhost:5173> in a browser with a wallet extension installed
 | `npm run smoke` | strict E2E: 1 MB upload → finality → download → decrypt → verify, with a cost report |
 | `npm run roundtrip` | fast E2E roundtrip (same flow, 256 KB) |
 | `npm run test:e2e` | the full drive UI in a real browser |
-| `npm run test:password` | recovery password and read-only open without the wallet |
+| `npm run test:password` | recovery password and read-only open without the wallet; deleting there, and “Delete everything” by the password or by the email alone (the listing cut to the run’s files); 390 px |
 | `npm run test:wallets` | wallet picker with several wallets installed, switching accounts, disconnect and quiet reconnect, keeping connections warm, and the signature check (spends nothing) |
 | `npm run test:svg` | SVG thumbnails, including that an SVG's scripts and external images never load |
 | `npm run test:pdf-thumbs` | PDF thumbnails: the first page, stored at upload or drawn later for older PDFs; sharp grid tiles with a PDF badge |

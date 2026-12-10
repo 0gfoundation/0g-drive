@@ -55,6 +55,9 @@ import {
   accountStanding,
   backendFor,
   balanceByKey,
+  driveAccountFiles,
+  emptyDriveAccount,
+  emptySignedInAccount,
   balanceWords,
   isUnregistered,
   keyMatches,
@@ -67,6 +70,7 @@ import {
   restoreBySignature as unlockBySignature,
   setupDrive,
   setupDriveWithPassword,
+  signedInAccountFiles,
   standingOf,
   stoppedWords,
   storageRefusal,
@@ -187,6 +191,9 @@ function followFolder(path: string, before: DriveState | null, next: DriveState)
 function trashDaysLeft(f: FileMeta): number | null {
   return typeof f.trashedAt === 'number' ? Math.max(0, Math.ceil((f.trashedAt + TRASH_DAYS * DAY_MS - Date.now()) / DAY_MS)) : null
 }
+
+/** where what emptying the account did waits for the start screen, over the reload that closes the drive (D55) */
+const EMPTIED_KEY = '0gdrive:emptied'
 
 /** How often the wallet's balance and the storage account's standing are read again while the tab is shown. */
 const BALANCE_POLL_MS = 30_000
@@ -758,6 +765,22 @@ export default function App() {
   const [readOnly, setReadOnly] = useState(false)
   const readOnlyRef = useRef(false)
   const [lostOpen, setLostOpen] = useState(false)
+  /** what emptying the account did (D55), for the start screen: kept over the reload that closes a password-opened drive */
+  const [emptied, setEmptied] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem(EMPTIED_KEY)
+    } catch {
+      return null
+    }
+  })
+  // said once: not again on the next reload (removed here, not as it's read: that may run twice)
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem(EMPTIED_KEY)
+    } catch {
+      // no storage here
+    }
+  }, [])
   const [lostAddress, setLostAddress] = useState('')
   const [lostPassword, setLostPassword] = useState('')
   const [lostBusy, setLostBusy] = useState<string | null>(null)
@@ -1467,6 +1490,68 @@ export default function App() {
       setLostBusy(null)
     }
   }, [lostAddress, lostPassword, storageSignIn, log, adoptCard])
+
+  /**
+   * Delete everything the account stores (D55): its cost stops, without the
+   * drive's wallet. By the drive key (a drive opened with its password), or
+   * by the email sign-in alone. Says what will go and asks first (typed);
+   * a password-opened drive then closes.
+   */
+  const emptyAccount = useCallback(
+    async (by: { masterKey: Uint8Array } | { signIn: StorageSignIn }) => {
+      const step = 'masterKey' in by ? setBusy : setLostBusy
+      const fail = (msg: string) => {
+        log(msg)
+        if (!('masterKey' in by)) setLostError(msg)
+      }
+      setEmptied(null)
+      let files: { dataHash: string; fileSize: number }[]
+      step('Reading what your account stores…')
+      try {
+        files = 'masterKey' in by ? await driveAccountFiles(by.masterKey) : await signedInAccountFiles(by.signIn)
+      } catch (err) {
+        return fail(`Couldn’t read what your account stores: ${(err as Error).message}`)
+      } finally {
+        step(null)
+      }
+      if (!files.length) {
+        const words = 'Your 0G Storage account stores no files: it pays for nothing.'
+        log(words)
+        return setEmptied(words)
+      }
+      const bytes = files.reduce((n, f) => n + f.fileSize, 0)
+      const typed = await askText({
+        title: 'Delete everything in your account?',
+        message:
+          `All ${files.length} files your 0G Storage account stores (${fmtSize(bytes)}) are deleted: every file in the drive, ` +
+          'its folders and trash, and the drive itself. What they cost stops. This can’t be undone: no one, 0G included, ' +
+          'can get them back. Download anything you want to keep first.',
+        action: 'Delete everything',
+        danger: true,
+        input: { label: 'Type DELETE to confirm', placeholder: 'DELETE', check: (v) => (v === 'DELETE' ? null : 'Type DELETE, in capitals.') },
+      })
+      if (typed !== 'DELETE') return
+      const progress = (done: number, total: number) => step(`Deleting… ${done} of ${total}`)
+      try {
+        const r = 'masterKey' in by ? await emptyDriveAccount(by.masterKey, files, progress) : await emptySignedInAccount(by.signIn, files, progress)
+        if (r.failed.length) return fail(`Deleted ${r.deleted} of ${files.length} files; ${r.failed.length} couldn’t be deleted. Try again to delete the rest.`)
+        const words = `Deleted all ${r.deleted} files: your 0G Storage account no longer pays for them.`
+        log(words)
+        if (!('masterKey' in by)) return setEmptied(words)
+        try {
+          sessionStorage.setItem(EMPTIED_KEY, words)
+        } catch {
+          // no storage here: the start screen just won't say it
+        }
+        window.location.reload()
+      } catch (err) {
+        fail(`Deleting failed: ${(err as Error).message}`)
+      } finally {
+        step(null)
+      }
+    },
+    [log]
+  )
 
   const importKey = useCallback(() => {
     if (!wallet || !keyImport.trim()) return
@@ -2552,7 +2637,6 @@ export default function App() {
 
   const fileActions = (f: FileMeta) =>
     view === 'trash' ? (
-      readOnly ? null : (
       <>
         <button className="btn small" disabled={busyText !== null} onClick={() => restoreFile(f)} title="Restore" aria-label="Restore">
           <ActionLabel icon="restore" />
@@ -2561,7 +2645,6 @@ export default function App() {
           <ActionLabel icon="close" />
         </button>
       </>
-      )
     ) : (
       <>
         <button className="btn small" disabled={busyText !== null} onClick={() => download(f)} title="Download" aria-label="Download">
@@ -2587,11 +2670,9 @@ export default function App() {
             <ActionLabel icon="rename" />
           </button>
         )}
-        {!readOnly && (
-          <button className="btn small danger" disabled={busyText !== null} onClick={() => trashFile(f)} title="Move to trash" aria-label="Move to trash">
-            <ActionLabel icon="trash" />
-          </button>
-        )}
+        <button className="btn small danger" disabled={busyText !== null} onClick={() => trashFile(f)} title="Move to trash" aria-label="Move to trash">
+          <ActionLabel icon="trash" />
+        </button>
       </>
     )
 
@@ -2620,7 +2701,7 @@ export default function App() {
       <button className="btn small" disabled={busy !== null || readOnly} onClick={() => openMove({ kind: 'folder', path })} title="Move folder" aria-label="Move folder">
         <ActionLabel icon="move" />
       </button>
-      <button className="btn small danger" disabled={busy !== null || readOnly} onClick={() => void removeFolder(path)} title="Move folder (and contents) to trash" aria-label="Trash folder">
+      <button className="btn small danger" disabled={busy !== null} onClick={() => void removeFolder(path)} title="Move folder (and contents) to trash" aria-label="Trash folder">
         <ActionLabel icon="trash" />
       </button>
     </>
@@ -2869,7 +2950,8 @@ export default function App() {
           ) : (
             <div>
               <strong>Open a drive with its recovery password.</strong> Read-only: browse,
-              preview and download your files. No wallet needed, nothing sent on-chain.
+              preview and download your files, and delete them to stop paying for them. No
+              wallet needed, nothing sent on-chain.
               {!storageSignIn ? (
                 <>
                   <p className="muted">First sign in to 0G Storage with the email your drive was set up with.</p>
@@ -2911,17 +2993,37 @@ export default function App() {
                 </button>
               </form>
               )}
+              {storageSignIn && (
+                <p className="muted lost-empty">
+                  No password, or nothing worth keeping? Your account keeps paying for the files until
+                  they’re deleted.{' '}
+                  <button className="link" disabled={lostBusy !== null} onClick={() => void emptyAccount({ signIn: storageSignIn })}>
+                    Delete everything in this account
+                  </button>{' '}
+                  (no wallet or password needed).
+                  {lostBusy && <span className="lost-step" role="status"> {lostBusy}</span>}
+                </p>
+              )}
               {lostError && <p className="error-text"><Icon name="alert" />{lostError}</p>}
             </div>
           )}
+          {emptied && <p className="lost-emptied" role="status"><Icon name="check" />{emptied}</p>}
         </div>
       )}
 
       {readOnly && (
         <div className="banner">
           <strong>Read-only.</strong> This drive was opened with its recovery password: you can
-          browse, preview, download and share files. Uploading or changing anything needs the
+          browse, preview, download and share files, and delete them (to trash, then forever) so
+          your account stops paying for them. Uploading or changing anything else needs the
           drive’s wallet. Export the key file from the sidebar to keep a copy of the drive key.
+          {masterKeyHex && (
+            <div className="banner-actions">
+              <button className="btn danger" disabled={busy !== null} onClick={() => void emptyAccount({ masterKey: hexToBytes(masterKeyHex) })}>
+                Delete everything…
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -3482,7 +3584,7 @@ export default function App() {
               {view === 'categories' && <span className="crumb-sep">/ Tags</span>}
             </nav>
             <div className="toolbar-actions">
-              {selectedIds.length > 0 && !readOnly && (
+              {selectedIds.length > 0 && (
                 <div className="sel-bar">
                   <span className="sel-count">{selectedIds.length} selected</span>
                   {view === 'trash' ? (
@@ -3494,6 +3596,10 @@ export default function App() {
                         Delete forever
                       </button>
                     </>
+                  ) : readOnly ? (
+                    <button className="btn small danger" disabled={busyText !== null} onClick={trashSelected}>
+                      Trash selected
+                    </button>
                   ) : (
                     <>
                       <button className="btn small" disabled={busyText !== null}
@@ -3525,7 +3631,7 @@ export default function App() {
                   New folder
                 </button>
               )}
-              {view === 'trash' && !readOnly && (drive?.trash?.files.length ?? 0) > 0 && (
+              {view === 'trash' && (drive?.trash?.files.length ?? 0) > 0 && (
                 <button className="btn small danger" disabled={busyText !== null} onClick={() => void emptyTrash()}>
                   Empty trash
                 </button>
@@ -3743,7 +3849,13 @@ export default function App() {
               </label>
             )}
           </div>
-          {view === 'trash' && !readOnly && <p className="trash-note muted">Files in trash are deleted forever after {TRASH_DAYS} days.</p>}
+          {view === 'trash' && (
+            <p className="trash-note muted">
+              {readOnly
+                ? 'Files in trash are still stored, and paid for, until you delete them forever.'
+                : `Files in trash are deleted forever after ${TRASH_DAYS} days.`}
+            </p>
+          )}
           {folderBlock}
           {shownFiles.length === 0 && shownFolders.length > 0 ? null : shownFiles.length === 0 && view === 'drive' && drive ? (
             <div className="hero">

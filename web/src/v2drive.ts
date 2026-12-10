@@ -11,6 +11,8 @@ import {
   RelayerClient,
   RelayerError,
   V2Backend,
+  accountFiles,
+  deleteAccountFiles,
   V2_TESTNET,
   UnstableSignatureError,
   deriveReadKey,
@@ -72,6 +74,25 @@ function finder(s: StorageSignIn) {
   })()
   s.finder.catch(() => (s.finder = undefined))
   return s.finder
+}
+
+/**
+ * What the account stores, and deleting all of it (D55): the way to stop
+ * its cost without the drive's wallet. With the drive key (opened with the
+ * password) by the drive's storage key; with the email alone by the
+ * sign-in's session key, which can delete the account's files too.
+ */
+export function driveAccountFiles(masterKey: Uint8Array) {
+  return accountFiles(relayer, deriveStorageKey(masterKey))
+}
+export function emptyDriveAccount(masterKey: Uint8Array, files: { dataHash: string }[], onProgress?: (done: number, total: number) => void) {
+  return deleteAccountFiles(relayer, deriveStorageKey(masterKey), files, onProgress)
+}
+export async function signedInAccountFiles(s: StorageSignIn) {
+  return accountFiles(relayer, await finder(s))
+}
+export async function emptySignedInAccount(s: StorageSignIn, files: { dataHash: string }[], onProgress?: (done: number, total: number) => void) {
+  return deleteAccountFiles(relayer, await finder(s), files, onProgress)
 }
 
 /** The wallet's drive in the signed-in account: found, another wallet's, or null (none yet). */

@@ -3387,3 +3387,25 @@ tbody tr:hover {
     animation: none;
   }
 }
+
+/* emptying the account without the wallet (D55) */
+.lost-empty {
+  margin-top: 12px;
+}
+.lost-step {
+  color: var(--text);
+}
+.lost-emptied {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 0;
+  color: var(--ok);
+  overflow-wrap: anywhere;
+}
+.lost-emptied svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}

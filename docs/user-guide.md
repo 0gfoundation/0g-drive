@@ -105,7 +105,7 @@ The **Security** section of the sidebar shows:
 | Row | Meaning | Action |
 |---|---|---|
 | **Recovery** | Your drive key, locked to your wallet's recovery signature and kept with your drive on 0G Storage. On a new device: connect wallet → sign in by email → **Restore my drive** → sign once. **Password only** for a drive set up with a recovery password instead. | — (on from setup) |
-| **Password** | A second lock on the drive key, for when you lose the wallet: it opens the drive read-only, after signing in with your email. | **Set** / **Change** (no wallet prompt) |
+| **Password** | A second lock on the drive key, for when you lose the wallet: it opens the drive read-only (deleting allowed), after signing in with your email. | **Set** / **Change** (no wallet prompt) |
 | **Key file** | A copy of your drive key to keep offline. | **Export** |
 
 The locked copies of your drive key live in your drive's **card**: a small public record at the start of your drive's root file, with your wallet address, your drive's storage key, your wallet's linking signature and your share key. It's readable by any key of your 0G Storage account, so a new device signed in to it can find and unlock your drive; without your wallet's signature, the password or the key file, it's only encrypted bytes.
@@ -116,7 +116,9 @@ The locked copies of your drive key live in your drive's **card**: a small publi
 
 ### Lost your wallet?
 
-On the start screen (no wallet connected): **Lost access to your wallet? → Open your drive with its recovery password**. Sign in to 0G Storage with your email, then enter the drive's wallet address and the recovery password. The drive opens **read-only**: you can browse, preview, download and share files, but not upload or change anything (that needs the wallet). The drive key is kept in memory only — nothing is saved on that device; **Exit** closes it. Export the key file from the sidebar if you want a copy. This works only if a password was set before the wallet was lost.
+On the start screen (no wallet connected): **Lost access to your wallet? → Open your drive with its recovery password**. Sign in to 0G Storage with your email, then enter the drive's wallet address and the recovery password. The drive opens **read-only**: you can browse, preview, download and share files, and delete them (**Move to trash**, then **Delete forever** in the trash, or **Empty trash**), but not upload, move, rename or tag (that needs the wallet). Files in the trash are still paid for until they're deleted forever: the 30-day clean-up only runs on the drive's own device. **Delete everything…** in the read-only notice deletes every file your account stores, the drive included, and closes it; it says how many files and how much space first, and wants **DELETE** typed. The drive key is kept in memory only — nothing is saved on that device; **Exit** closes it. Export the key file from the sidebar if you want a copy. This works only if a password was set before the wallet was lost.
+
+**No password?** Your account keeps paying for the files until they're deleted, wallet or not, but it can't charge more than you've added: top-ups are one-off card payments. To stop the cost, open the same panel, sign in with your email, and choose **Delete everything in this account** (no wallet or password needed). Without the drive key the files can't be read, so this can't save anything: it only deletes. Left alone, the files use up the balance, the account stops, and 0G may erase them (after 2 hours on testnet).
 
 ### Key file
 

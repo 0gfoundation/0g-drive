@@ -1,5 +1,5 @@
 import { ethers } from 'ethers'
-import { deriveStorageKey, type RelayerClient, type StatementSigner, type V2Network } from './v2relayer.js'
+import { RelayerError, deriveStorageKey, type RelayerClient, type StatementSigner, type V2Network } from './v2relayer.js'
 import { readAccountCard } from './v2backend.js'
 import { derivePasswordKey, gcmUnwrap, gcmWrap } from './recovery.js'
 import { bytesToHex, hexToBytes } from './keystore.js'
@@ -165,4 +165,57 @@ export async function unlockCardByPassword(card: AccountCard, password: string):
   return checked(card, await gcmUnwrap(card.wrappedUnderPassword, key).catch(() => {
     throw new Error('wrong password')
   }))
+}
+
+/** how many deletes run at once when an account is emptied */
+const EMPTY_PARALLEL = 4
+
+/**
+ * Every file the signer's account stores, by data hash: the whole listing,
+ * read before anything is deleted (a delete reshapes its pages).
+ */
+export async function accountFiles(relayer: RelayerClient, signer: StatementSigner): Promise<{ dataHash: string; fileSize: number }[]> {
+  const out = new Map<string, number>()
+  let before: string | undefined
+  for (;;) {
+    const page = await relayer.list(signer, { limit: 100, before })
+    for (const f of page.files) out.set(f.dataHash, f.fileSize)
+    if (!page.next || page.files.length === 0) break
+    before = page.next
+  }
+  return [...out].map(([dataHash, fileSize]) => ({ dataHash, fileSize }))
+}
+
+/**
+ * Delete every file the signer's account stores (D55): what stops its cost
+ * when the drive's wallet is lost. Any storage key of the account deletes
+ * any of its files: the drive's own (opened with the password) or a sign-in's
+ * session key (the email alone). A file already gone (the listing lags a
+ * delete) counts as deleted. How many were deleted, and the hashes that
+ * weren't.
+ */
+export async function deleteAccountFiles(
+  relayer: RelayerClient,
+  signer: StatementSigner,
+  files: { dataHash: string }[],
+  onProgress?: (done: number, total: number) => void
+): Promise<{ deleted: number; failed: string[] }> {
+  const queue = files.map((f) => f.dataHash)
+  const failed: string[] = []
+  let deleted = 0
+  onProgress?.(0, files.length)
+  const worker = async () => {
+    for (let hash = queue.shift(); hash !== undefined; hash = queue.shift()) {
+      try {
+        await relayer.delete(signer, hash)
+        deleted++
+      } catch (e) {
+        if (e instanceof RelayerError && e.status === 404) deleted++
+        else failed.push(hash)
+      }
+      onProgress?.(deleted + failed.length, files.length)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(EMPTY_PARALLEL, queue.length) }, worker))
+  return { deleted, failed }
 }
