@@ -44,8 +44,11 @@ const registered = []
  * page or context: any email and code sign in to the test account, and the
  * drive's key registrations (its storage key; a session key, on a new
  * device) are made there with the management key, expiring in a few hours
- * should revokeTestKeys not run. Everything else is refused, as the relay
- * would.
+ * should revokeTestKeys not run. The drive's read-only key (D54) can't be
+ * made with a management key: its registration is answered without making
+ * it, the account's key list is empty, and a read signed by it is refused
+ * as an unknown key's (a suite that reads it stands in for that). Everything
+ * else is refused, as the relay would.
  */
 export async function mockAccountService(target) {
   const { id, principal, service } = testAccount()
@@ -63,7 +66,13 @@ export async function mockAccountService(target) {
       }
       if (path === '/v1/accounts') return json(route, 200, { accounts: [{ id, kind: 'personal', name: 'test', status: 'active', role: 'owner', principal_id: principal }] })
       if (path === '/v1/keys/nonce') return json(route, 200, await service.call('POST', '/v1/keys/nonce'))
+      if (/^\/v1\/accounts\/[^/]+\/keys$/.test(path) && req.method() === 'GET') return json(route, 200, { keys: [] })
+      if (/^\/v1\/accounts\/[^/]+\/balance$/.test(path) && req.headers()['x-0g-signature'])
+        return json(route, 401, { error: { code: 'invalid_credential', message: 'the session, key or signature is invalid or has expired' } })
       const reg = /^\/v1\/accounts\/[^/]+\/(keys|session-keys)$/.exec(path)
+      if (reg && req.method() === 'POST' && body?.purpose === 'mgmt') {
+        return json(route, 201, { id: 'key-read-standin', type: 'signed', address: body.address, account_id: id, principal_id: principal, kind: 'key', purpose: 'mgmt', name: body.name, scopes: body.scopes, expires_at: 0 })
+      }
       if (reg && req.method() === 'POST') {
         const made = await service.call('POST', `/v1/accounts/${id}/keys`, {
           type: 'signed',

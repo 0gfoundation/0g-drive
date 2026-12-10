@@ -18,6 +18,13 @@
 // - signed in, the balance (D53): "reading…" while Pay hasn't answered, then
 //   the amount, what's owed, how long it lasts; read again once paid; not
 //   shown without a sign-in;
+// - the drive's read-only key (D54): signed in, the drive registers it (a
+//   signed management key with account:read alone); the sidebar's Storage
+//   shows the balance read by it, folded too; after a reload, not signed in,
+//   still (a signed read, no session); revoked, the next sign-in registers
+//   the next key and reads with it; lasting under a week, it shows as low;
+//   390 px: the row fits the sidebar; the relay passes that registration and
+//   the signature to the balance alone, and refuses a wider key;
 // - the drive's account stopped (D51): a banner over the drive says why,
 //   its Add funds opens the dialog, an upload is stopped before sending and
 //   points at it; × hides it, it goes once the account serves and comes back
@@ -28,7 +35,7 @@
 import { chromium } from 'playwright'
 import { connectExtension } from './lib/connect.mjs'
 import { ethers } from 'ethers'
-import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes } from '../core/dist/index.js'
+import { getNetworkConfig, RelayerClient, V2_TESTNET, deriveStorageKey, hexToBytes, signRequest } from '../core/dist/index.js'
 import { mockAccountService, revokeTestKeys, runFiles, signInByEmail, testAccount } from './lib/account.mjs'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
@@ -61,6 +68,36 @@ const check = (name, ok, detail = '') => {
     got.topup === 401 && got.status === 401 && got.balance === 401 && got.extra === 403 && got.zero === 403 && got.otherId === 404 && got.history === 404,
     JSON.stringify(got)
   )
+
+  // the read-only key (D54): its registration passes, a wider one doesn't; its signature reaches the balance alone
+  // (the service tells a signature it checked, invalid_credential, from none at all, unauthenticated)
+  const reg = (extra) =>
+    fetch(`${base}/_account/v1/accounts/acct-x/keys`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'signed', purpose: 'mgmt', principal_id: 'p', name: 'x', scopes: ['account:read'], expires_at: 0, ...extra }),
+    }).then((r) => r.status)
+  const key = ethers.Wallet.createRandom()
+  const signed = async (path) => {
+    const h = await signRequest(key, 'GET', path)
+    const r = await fetch(`${base}/_account${path}`, { headers: h })
+    return `${r.status} ${(await r.json().catch(() => ({}))).error?.code}`
+  }
+  const k = {
+    readKey: await reg({}),
+    moreScopes: await reg({ scopes: ['account:read', 'keys:create'] }),
+    otherScope: await reg({ scopes: ['budgets:manage'] }),
+    withProducts: await reg({ products: ['storage'] }),
+    bearer: await reg({ type: 'bearer' }),
+    balance: await signed('/v1/accounts/acct-x/balance'),
+    topupStatus: await signed('/v1/accounts/acct-x/topups/cs_test_abc123'),
+  }
+  check(
+    'relay: the read-only key’s registration reaches the service, a wider one doesn’t; its signature reaches the balance alone',
+    k.readKey === 401 && k.moreScopes === 403 && k.otherScope === 403 && k.withProducts === 403 && k.bearer === 403 &&
+      k.balance === '401 invalid_credential' && k.topupStatus === '401 unauthenticated',
+    JSON.stringify(k)
+  )
 }
 
 const { id: accountId } = testAccount()
@@ -82,16 +119,42 @@ let unfunded = true
 let stopWith = { reason: 'no_funds' }
 /** /v1/accounts answers another account (another email's) */
 let otherAccount = false
+/** the drive's read-only keys (D54), as registered (their bodies), and those revoked since */
+const readKeys = []
+const revokedReadKeys = new Set()
+/** the last signed read of the balance: by which key, with a session or not */
+let signedRead = null
+/** how long the balance lasts, read by the key */
+let runwayDays = 21
+const liveReadKey = (address) => readKeys.some((k) => k.address.toLowerCase() === address.toLowerCase()) && !revokedReadKeys.has(address.toLowerCase())
 const json = (route, status, body, headers = {}) => route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) })
 await context.route('**/_account/**', async (route) => {
   const req = route.request()
   const path = new URL(req.url()).pathname.replace(/^\/_account/, '')
+  const body = req.postData() ? JSON.parse(req.postData()) : undefined
   if (path === '/v1/accounts' && otherAccount) {
     return json(route, 200, { accounts: [{ id: 'acct-someone-else', kind: 'personal', name: 'x', status: 'active', role: 'owner', principal_id: 'p' }] })
   }
   if (req.method() === 'POST' && /\/topups$/.test(path)) {
     topups.push({ path, body: JSON.parse(req.postData()), idem: req.headers()['idempotency-key'] })
     return json(route, 201, { id: 'cs_test_fake1', url: STRIPE })
+  }
+  // the read-only key: the account's live keys, its registration (an address once, ever), reads it signs
+  if (req.method() === 'GET' && /\/keys$/.test(path)) {
+    return json(route, 200, { keys: readKeys.filter((k) => liveReadKey(k.address)).map((k) => ({ id: `key-${k.address}`, type: 'signed', address: k.address, purpose: 'mgmt', kind: 'key', name: k.name, expires_at: 0 })) })
+  }
+  if (req.method() === 'POST' && /\/keys$/.test(path) && body?.purpose === 'mgmt') {
+    if (readKeys.some((k) => k.address.toLowerCase() === body.address.toLowerCase())) return json(route, 409, { error: { code: 'key_taken', message: 'that key is registered already' } })
+    readKeys.push(body)
+    return json(route, 201, { id: `key-${body.address}`, type: 'signed', address: body.address, account_id: accountId, kind: 'key', purpose: 'mgmt', name: body.name, scopes: body.scopes, expires_at: 0 })
+  }
+  if (req.method() === 'GET' && /\/balance$/.test(path) && req.headers()['x-0g-signature']) {
+    const h = req.headers()
+    const signer = ethers.verifyMessage(`0g-account|GET|${path}|${h['x-0g-timestamp']}|${ethers.sha256(new Uint8Array()).slice(2)}`, h['x-0g-signature'])
+    if (!liveReadKey(signer)) return json(route, 401, { error: { code: 'invalid_credential', message: 'the session, key or signature is invalid or has expired' } })
+    signedRead = { signer, session: Boolean(h.authorization), fresh: Math.abs(Number(h['x-0g-timestamp']) - Date.now() / 1000) < 10 }
+    const money = paid ? { live_micros: 6_000_000, debt_micros: 0, runway_secs: runwayDays * 86400 } : { live_micros: 0, debt_micros: 1_250_000, runway_secs: 0 }
+    return json(route, 200, { balances: [{ product: 'storage', spendable_micros: money.live_micros, recurring_micros: 285_714, ...money, read_at: Math.floor(Date.now() / 1000) }] })
   }
   if (req.method() === 'GET' && /\/balance$/.test(path)) {
     // the first read: Pay not read yet (zeros, read_at 0); then owing, until paid; then funded for 3 weeks
@@ -269,9 +332,41 @@ try {
   check('Escape closes it', !(await dialog.count()))
   await page.setViewportSize({ width: 1280, height: 900 })
 
+  // ── the read-only key (D54): registered on sign-in; the sidebar shows the balance it reads
+  const balRow = page.locator('.sec-row[data-row="balance"]')
+  const k1 = readKeys[0]
+  check('signed in: the drive registers its read-only key: signed, a management key with account:read alone, no expiry',
+    readKeys.length === 1 && k1.type === 'signed' && k1.purpose === 'mgmt' && JSON.stringify(k1.scopes) === '["account:read"]' && k1.products === undefined && k1.name === '0GDrive balance' && k1.expires_at === 0 && /^0x/.test(k1.signature ?? ''),
+    JSON.stringify(readKeys.map((k) => ({ ...k, address: '…', signature: k.signature ? '…' : null, principal_id: '…', nonce: '…' }))))
+  await balRow.getByText('$6.00').waitFor({ timeout: 30_000 }).catch(() => undefined)
+  const row1 = await balRow.textContent().catch(() => null)
+  const storageSec = page.locator('.sidebar-sec[data-guide="storage"]')
+  await storageSec.locator('.sec-fold').click()
+  const summary = await storageSec.locator('.sec-summary').textContent().catch(() => null)
+  await storageSec.locator('.sec-fold').click()
+  check('the sidebar’s Storage shows the balance, read by that key: $6.00, lasts about 3 weeks; folded, “Active · $6.00”',
+    /\$6\.00/.test(row1 ?? '') && /lasts about 3 weeks/.test(row1 ?? '') && signedRead?.signer === k1.address && signedRead.fresh && /Active · \$6\.00/.test(summary ?? ''),
+    JSON.stringify({ row1, summary, signedRead: signedRead && { ...signedRead, signer: signedRead.signer === k1.address } }))
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('.nav-toggle').click()
+  await page.waitForTimeout(400)
+  const phone4 = await fits390('.sidebar-sec[data-guide="storage"]')
+  const rowBox = await balRow.locator('.sec-balance').boundingBox().catch(() => null)
+  check('390 px: the balance fits the open sidebar, no sideways scroll', phone4.inside && phone4.scroll <= 0 && !!rowBox && rowBox.x + rowBox.width <= 390.5, JSON.stringify({ ...phone4, rowBox }))
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 1280, height: 900 })
+
   // ── after a reload: no sign-in; the dialog asks for one, and refuses another email's account
+  signedRead = null
   await page.reload()
   await page.getByRole('button', { name: 'New folder', exact: true }).waitFor({ timeout: 3 * 60_000 })
+  await balRow.getByText('$6.00').waitFor({ timeout: 60_000 }).catch(() => undefined)
+  check('after a reload, not signed in: the balance still shows, read by the key alone (signed, no session)',
+    /\$6\.00/.test((await balRow.textContent().catch(() => null)) ?? '') && signedRead?.signer === k1.address && signedRead.session === false,
+    JSON.stringify({ row: await balRow.textContent().catch(() => null), signedRead: signedRead && { session: signedRead.session } }))
+  // that key revoked (by its owner, at 0G): the next sign-in below registers the next one
+  revokedReadKeys.add(k1.address.toLowerCase())
   await page.locator('.sec-row[data-row="funds"]').getByRole('button', { name: 'Add funds' }).click()
   await dialog.waitFor()
   const asks = (await dialog.getByRole('textbox', { name: 'Email address' }).isVisible()) && !(await dialog.locator('.funds-balance').count()) && /To see your balance/.test(await dialog.textContent())
@@ -288,9 +383,15 @@ try {
   const form = await dialog.getByRole('button', { name: 'Add funds by card' }).waitFor({ timeout: 30_000 }).then(() => true, () => false)
   check('…signed in to the drive’s own account, the card form shows', form)
   await page.keyboard.press('Escape')
+  signedRead = null
+  for (let i = 0; i < 30 && !(readKeys.length === 2 && signedRead); i++) await page.waitForTimeout(500)
+  check('the key revoked: that sign-in registers the next one (the first is spent), and the balance reads with it',
+    readKeys.length === 2 && readKeys[1].address !== k1.address && signedRead?.signer === readKeys[1].address && /\$6\.00/.test((await balRow.textContent().catch(() => null)) ?? ''),
+    JSON.stringify({ keys: readKeys.length, second: signedRead?.signer === readKeys[1]?.address }))
 
-  // ── the account stops: the banner over the drive
+  // ── the account stops: the banner over the drive (and the balance lasts 2 days: low)
   unfunded = true
+  runwayDays = 2
   await page.reload()
   const banner = page.locator('.stopped-banner')
   await banner.waitFor({ timeout: 3 * 60_000 })
@@ -300,6 +401,9 @@ try {
   b1.dialog = /can’t store files now/.test(await dialog.textContent())
   await page.keyboard.press('Escape')
   check('stopped: a banner says the account ran out of funds; its Add funds opens the dialog', b1.text && b1.add && b1.dialog, JSON.stringify(b1))
+  await balRow.getByText('about 2 days').waitFor({ timeout: 30_000 }).catch(() => undefined)
+  check('a balance lasting under a week shows as low', (await balRow.locator('.sec-balance.low').count()) === 1 && /lasts about 2 days/.test((await balRow.textContent().catch(() => null)) ?? ''),
+    await balRow.textContent().catch(() => null))
 
   await page.setInputFiles('.dropzone input[type=file]', [{ name: 'stopped.txt', mimeType: 'text/plain', buffer: Buffer.from('not sent\n') }])
   const told = await page.locator('.activity li', { hasText: 'Upload stopped' }).first().waitFor({ timeout: 30_000 }).then(() => true, () => false)

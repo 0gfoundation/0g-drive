@@ -1019,6 +1019,13 @@ a:hover {
 .sec-off {
   color: var(--muted);
 }
+/* the account's balance (D54): the detail wraps under the amount in the narrow sidebar */
+.sec-balance {
+  overflow-wrap: anywhere;
+}
+.sec-balance.low strong {
+  color: var(--warn);
+}
 .sec-action {
   background: none;
   border: 1px solid var(--border);

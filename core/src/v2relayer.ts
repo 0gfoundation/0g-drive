@@ -203,6 +203,17 @@ export function deriveStorageKey(masterKey: Uint8Array): ethers.Wallet {
   return new ethers.Wallet(ethers.hexlify(hkdf(sha256, masterKey, undefined, STORAGEKEY_INFO, 32)))
 }
 
+/** how many read-only keys a drive can go through: each revoked one is spent (an address registers once, ever) */
+export const READ_KEY_SLOTS = 8
+/**
+ * The drive's read-only account key in `slot` (D54), derived from the
+ * drive master key like the storage key: every device holding the drive
+ * key has it, and it reads the account's balance without a sign-in.
+ */
+export function deriveReadKey(masterKey: Uint8Array, slot: number): ethers.Wallet {
+  return new ethers.Wallet(ethers.hexlify(hkdf(sha256, masterKey, undefined, `0gdrive/readkey/v1/${slot}`, 32)))
+}
+
 const digest = async (...parts: BlobPart[]) =>
   new Uint8Array(await crypto.subtle.digest('SHA-256', await new Blob(parts).arrayBuffer()))
 const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')

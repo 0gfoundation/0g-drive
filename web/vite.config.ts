@@ -44,7 +44,7 @@ const apiRoutes: Connect.NextHandleFunction = (req, res, next) => {
   if (req.url?.startsWith('/_account/')) {
     const url = `http://localhost/api/account?path=${encodeURIComponent(req.url.slice('/_account/'.length))}`
     const headers: Record<string, string> = {}
-    for (const h of ['authorization', 'idempotency-key']) if (typeof req.headers[h] === 'string') headers[h] = req.headers[h]
+    for (const h of ['authorization', 'idempotency-key', 'x-0g-timestamp', 'x-0g-signature']) if (typeof req.headers[h] === 'string') headers[h] = req.headers[h]
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
     req.on('end', () =>

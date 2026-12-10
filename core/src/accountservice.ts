@@ -11,9 +11,12 @@
  * the drive's own relay (web/api/account.ts); Node calls it directly.
  * An account's owner adds funds by card here: the service opens 0G Pay's
  * Stripe checkout for the account, and Pay credits it once Stripe confirms
- * the payment, and reads the account's balance. See docs/decisions.md D48,
- * D50, D53.
+ * the payment, and reads the account's balance. The balance is also read
+ * by a read-only key the drive registers once, signed in: it signs each
+ * read (no session), and can read the account and nothing else. See
+ * docs/decisions.md D48, D50, D53, D54.
  */
+import { sha256 } from '@noble/hashes/sha256'
 
 /** A refusal: `{"error": {"code", "message"}}` and its status. */
 export class AccountServiceError extends Error {
@@ -93,13 +96,17 @@ export interface MessageSigner {
 
 /** The name the drive's storage keys are registered under: how a sign-in sees that the account has a drive. */
 export const DRIVE_KEY_NAME = '0GDrive'
+/** The name of the drive's read-only key (D54). */
+export const READ_KEY_NAME = '0GDrive balance'
 
 export class AccountService {
   constructor(
     /** `https://…`, or the drive's relay path (`/_account`) in the page */
     readonly base: string,
     /** a session, or a management key (`mk-…`) */
-    readonly token?: string
+    readonly token?: string,
+    /** a signed management key, signing each request instead */
+    readonly signer?: MessageSigner
   ) {}
 
   /** The same service, signed in with `token`. */
@@ -107,11 +114,18 @@ export class AccountService {
     return new AccountService(this.base, token)
   }
 
+  /** The same service, each request signed by `key` (a registered management key). */
+  signedBy(key: MessageSigner): AccountService {
+    return new AccountService(this.base, undefined, key)
+  }
+
   async call<T>(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<T> {
     const headers: Record<string, string> = { ...extra }
+    const sent = body === undefined ? '' : JSON.stringify(body)
     if (body !== undefined) headers['content-type'] = 'application/json'
     if (this.token) headers.authorization = `Bearer ${this.token}`
-    const res = await fetch(this.base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    if (this.signer) Object.assign(headers, await signRequest(this.signer, method, path, sent))
+    const res = await fetch(this.base + path, { method, headers, body: body === undefined ? undefined : sent })
     const text = await res.text()
     let json: any = {}
     try {
@@ -164,6 +178,24 @@ export class AccountService {
     })
   }
 
+  /**
+   * Register `key` as a long-lived management key of `account` that reads
+   * the account (its balance) and does nothing else. A session only; once
+   * per address, ever (409 key_taken, live or revoked).
+   */
+  async registerReadKey(key: MessageSigner, account: string, principal: string, name = READ_KEY_NAME): Promise<ServiceKey> {
+    const proof = await this.proof(key, account, principal)
+    return this.call('POST', `/v1/accounts/${encodeURIComponent(account)}/keys`, {
+      type: 'signed',
+      purpose: 'mgmt',
+      principal_id: principal,
+      name,
+      scopes: ['account:read'],
+      expires_at: 0,
+      ...proof,
+    })
+  }
+
   /** Register `key` as a session key of `account` (it lives at most `ttlSecs`, and never past the session). */
   async registerSessionKey(key: MessageSigner, account: string, principal: string, ttlSecs: number): Promise<ServiceKey> {
     const proof = await this.proof(key, account, principal)
@@ -206,4 +238,17 @@ export class AccountService {
 /** What a key signs to be registered (the account service's wording, byte for byte). */
 export function keyRegistrationMessage(account: string, principal: string, nonce: string): string {
   return `0G account key\naccount: ${account}\nprincipal: ${principal}\nnonce: ${nonce}`
+}
+
+const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+
+/**
+ * A signed key's headers for one request: an EIP-191 signature over
+ * `0g-account|METHOD|URI|TIMESTAMP|hex(sha256(body))`, URI the service's
+ * path and query. Good once: the same request again needs another second.
+ */
+export async function signRequest(key: MessageSigner, method: string, uri: string, body = '', now = Date.now()) {
+  const ts = String(Math.floor(now / 1000))
+  const signed = `0g-account|${method}|${uri}|${ts}|${hex(sha256(new TextEncoder().encode(body)))}`
+  return { 'x-0g-timestamp': ts, 'x-0g-signature': await key.signMessage(signed) }
 }

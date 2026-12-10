@@ -13,8 +13,10 @@ import {
   V2Backend,
   V2_TESTNET,
   UnstableSignatureError,
+  deriveReadKey,
   deriveStorageKey,
   downloadV2,
+  READ_KEY_SLOTS,
   findDriveByKey,
   findDriveIn,
   makeCard,
@@ -99,6 +101,66 @@ export function accountBalance(s: StorageSignIn): Promise<Balance | null> {
 
 const usd = (micros: number) => (micros / 1e6).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 
+/** where this browser keeps which read-only key slot answered, per account (a hint: any device finds it) */
+const readSlotKey = (account: string) => `0gdrive:read-key-slot:${account}`
+function savedSlot(account: string): number {
+  try {
+    const n = Number(localStorage.getItem(readSlotKey(account)) ?? 0)
+    return Number.isInteger(n) && n >= 0 && n < READ_KEY_SLOTS ? n : 0
+  } catch {
+    return 0
+  }
+}
+function saveSlot(account: string, slot: number) {
+  try {
+    localStorage.setItem(readSlotKey(account), String(slot))
+  } catch {
+    // no storage here: the next read looks from slot 0
+  }
+}
+
+/**
+ * Register the drive's read-only key in the signed-in account (D54): it
+ * reads the balance from then on, signed in or not. Once: a live one is
+ * left as it is, and a slot whose key was revoked is passed over (an
+ * address registers once, ever). The slot, or null when all are spent.
+ */
+export async function registerReadKey(s: StorageSignIn, masterKey: Uint8Array): Promise<number | null> {
+  const live = new Set((await s.service.keys(s.account.id)).map((k) => k.address?.toLowerCase()))
+  for (let slot = 0; slot < READ_KEY_SLOTS; slot++) {
+    const key = deriveReadKey(masterKey, slot)
+    try {
+      if (!live.has(key.address.toLowerCase())) await s.service.registerReadKey(key, s.account.id, s.account.principal_id)
+      saveSlot(s.account.id, slot)
+      return slot
+    } catch (err) {
+      if (!(err instanceof AccountServiceError && err.code === 'key_taken')) throw err
+    }
+  }
+  return null
+}
+
+/**
+ * The account's storage balance, read by the drive's read-only key (D54):
+ * null when nothing is stored or paid yet, undefined when the drive has no
+ * live key (never registered, or revoked: a sign-in registers one).
+ */
+export async function balanceByKey(masterKey: Uint8Array, account: string): Promise<Balance | null | undefined> {
+  const first = savedSlot(account)
+  for (let i = 0; i < READ_KEY_SLOTS; i++) {
+    const slot = (first + i) % READ_KEY_SLOTS
+    try {
+      const b = await accountService.signedBy(deriveReadKey(masterKey, slot)).balance(account)
+      if (slot !== first) saveSlot(account, slot)
+      return b
+    } catch (err) {
+      // an unknown or revoked key; another refusal is no answer about the key
+      if (!(err instanceof AccountServiceError && err.status === 401 && err.code !== 'signature_reused')) throw err
+    }
+  }
+  return undefined
+}
+
 /** How long, in words: "about 3 weeks". */
 function lasts(secs: number): string {
   const days = secs / 86400
@@ -109,13 +171,20 @@ function lasts(secs: number): string {
   return `about ${Math.round(days / 365)} years`
 }
 
-/** A balance in words, or null while Pay hasn't been read (not $0: ask again). */
-export function balanceWords(b: Balance | null): { amount: string; detail: string | null } | null {
-  if (!b) return { amount: usd(0), detail: null }
+/** a balance that lasts less than this is low: the sidebar says so */
+const LOW_RUNWAY_S = 7 * 86400
+
+/**
+ * A balance in words, or null while Pay hasn't been read (not $0: ask
+ * again). `low`: owing, empty, or lasting less than a week.
+ */
+export function balanceWords(b: Balance | null): { amount: string; detail: string | null; low: boolean } | null {
+  if (!b) return { amount: usd(0), detail: null, low: false }
   if (!b.read_at) return null
   const owes = b.debt_micros > 0 ? `owes ${usd(b.debt_micros)}` : null
   const runway = b.runway_secs !== undefined && b.live_micros > 0 ? `lasts ${lasts(b.runway_secs)} at today’s use` : null
-  return { amount: usd(b.live_micros), detail: [owes, runway].filter(Boolean).join(' · ') || null }
+  const low = b.debt_micros > 0 || (b.recurring_micros > 0 && (b.live_micros <= 0 || (b.runway_secs ?? Infinity) < LOW_RUNWAY_S))
+  return { amount: usd(b.live_micros), detail: [owes, runway].filter(Boolean).join(' · ') || null, low }
 }
 
 /** The wallet's drive from the drive key on this device, or null (none yet: setup unfinished). */
