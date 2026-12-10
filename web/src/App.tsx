@@ -54,12 +54,15 @@ import {
   V2_RECORD_NETWORK,
   accountStanding,
   backendFor,
+  balanceByKey,
+  balanceWords,
   isUnregistered,
   keyMatches,
   lookupDriveByKey,
   lookupDriveIn,
   readV2,
   registerDriveKey,
+  registerReadKey,
   restoreByPassword as unlockByPassword,
   restoreBySignature as unlockBySignature,
   setupDrive,
@@ -187,6 +190,8 @@ function trashDaysLeft(f: FileMeta): number | null {
 
 /** How often the wallet's balance and the storage account's standing are read again while the tab is shown. */
 const BALANCE_POLL_MS = 30_000
+/** How often the account's balance is read by the drive's read-only key while the tab is shown (0G reads it from Pay every minute). */
+const ACCOUNT_BALANCE_POLL_MS = 60_000
 
 function shortHash(hash: string): string {
   return hash.length > 14 ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : hash
@@ -795,6 +800,10 @@ export default function App() {
   const [setupStanding, setSetupStanding] = useState<Standing | null | undefined>(undefined)
   /** the Add funds dialog (the sidebar's Storage) */
   const [fundsOpen, setFundsOpen] = useState(false)
+  /** the account's balance, read by the drive's read-only key (D54); null: 0G hasn't read it yet; undefined: unread, or no key */
+  const [accountBalance, setAccountBalance] = useState<ReturnType<typeof balanceWords> | undefined>(undefined)
+  /** bumped to read the balance again now (a key registered, a top-up paid) */
+  const [balanceTick, setBalanceTick] = useState(0)
   /** the out-of-funds banner closed (×): until the next open, or until the account serves again */
   const [stoppedBannerHidden, setStoppedBannerHidden] = useState(false)
   // serving again: a later stop shows the banner again
@@ -1160,6 +1169,56 @@ export default function App() {
       document.removeEventListener('visibilitychange', read)
     }
   }, [walletSigner, readOnly, masterKeyHex, refreshWalletBalance, refreshStanding])
+
+  // The account's balance on the page (D54): read by the drive's read-only
+  // key, every ACCOUNT_BALANCE_POLL_MS while shown. No key (not registered
+  // yet, or revoked) leaves it out until a sign-in registers one.
+  const balanceAccount = standing?.accountId
+  useEffect(() => {
+    if (!masterKeyHex || !balanceAccount || readOnly) return setAccountBalance(undefined)
+    const masterKey = hexToBytes(masterKeyHex)
+    let stop = false
+    let noKey = false
+    const read = async () => {
+      if (noKey || document.visibilityState !== 'visible') return
+      try {
+        const b = await balanceByKey(masterKey, balanceAccount)
+        if (stop) return
+        noKey = b === undefined
+        setAccountBalance(noKey ? undefined : balanceWords(b!))
+      } catch (err) {
+        // the last balance stays: one failed read isn't a change
+        console.warn('[drive] account balance', err)
+      }
+    }
+    void read()
+    const timer = setInterval(() => void read(), ACCOUNT_BALANCE_POLL_MS)
+    document.addEventListener('visibilitychange', read)
+    return () => {
+      stop = true
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', read)
+    }
+  }, [masterKeyHex, balanceAccount, readOnly, balanceTick])
+
+  // Signed in to the drive's own account: register its read-only key (once;
+  // a live one is kept), then read the balance with it.
+  const readKeyFor = useRef<StorageSignIn | null>(null)
+  useEffect(() => {
+    if (!storageSignIn || !masterKeyHex || readOnly || storageSignIn.account.id !== balanceAccount) return
+    if (readKeyFor.current === storageSignIn) return
+    readKeyFor.current = storageSignIn
+    registerReadKey(storageSignIn, hexToBytes(masterKeyHex)).then(
+      (slot) => {
+        if (slot === null) log('The balance can’t be shown here: this drive’s read-only keys are all revoked.')
+        setBalanceTick((t) => t + 1)
+      },
+      (err) => {
+        readKeyFor.current = null
+        console.warn('[drive] read-only key', err)
+      }
+    )
+  }, [storageSignIn, masterKeyHex, readOnly, balanceAccount, log])
 
   // Before the drive exists: is its account funded? Read with the drive's
   // storage key when registered, else the sign-in's session key; again every
@@ -3166,7 +3225,17 @@ export default function App() {
                 <SideSection
                   id="storage"
                   title="Storage"
-                  summary={standing === undefined ? null : standing?.verdict === 'serve' ? <SecOk>Active</SecOk> : <span className="sec-off">{standing ? 'Stopped' : 'Not set up'}</span>}
+                  summary={
+                    standing === undefined ? null : standing?.verdict === 'serve' ? (
+                      accountBalance ? (
+                        accountBalance.low ? <span className="sec-off">Active · {accountBalance.amount}</span> : <SecOk>Active · {accountBalance.amount}</SecOk>
+                      ) : (
+                        <SecOk>Active</SecOk>
+                      )
+                    ) : (
+                      <span className="sec-off">{standing ? 'Stopped' : 'Not set up'}</span>
+                    )
+                  }
                   folded={folded.has('storage')}
                   onToggle={toggleSection}
                 >
@@ -3211,6 +3280,23 @@ export default function App() {
                         ) : null
                       }
                     />
+                    {standing && accountBalance !== undefined && (
+                      <SecRow
+                        id="balance"
+                        label="Balance"
+                        hint="What your 0G Storage account has left to pay for your files’ space, as 0G last read it."
+                        status={
+                          accountBalance === null ? (
+                            <SecOff>Reading…</SecOff>
+                          ) : (
+                            <span className={`sec-balance${accountBalance.low ? ' low' : ''}`}>
+                              <strong>{accountBalance.amount}</strong>
+                              {accountBalance.detail && <span className="muted"> · {accountBalance.detail}</span>}
+                            </span>
+                          )
+                        }
+                      />
+                    )}
                     {standing && (
                       <SecRow
                         id="funds"
@@ -3781,7 +3867,10 @@ export default function App() {
               funded={standing.verdict === 'serve'}
               signIn={storageSignIn}
               onSignedIn={setStorageSignIn}
-              onPaid={() => refreshStanding(hexToBytes(masterKeyHex))}
+              onPaid={() => {
+                refreshStanding(hexToBytes(masterKeyHex))
+                setBalanceTick((t) => t + 1)
+              }}
               log={log}
             />
             <div className="modal-actions">

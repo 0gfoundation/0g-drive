@@ -4,15 +4,17 @@
 // device, a session key to find the drive (docs/decisions.md D48); and adds
 // funds to the account by card: a top-up opens 0G Pay's Stripe checkout
 // for it, read back to see it paid (D50); and shows the account's balance
-// to its owner, signed in (D53).
+// to its owner, signed in (D53), or to the drive's read-only key, which
+// signs each read (D54).
 //
 // On Vercel this is a function (web/vercel.json rewrites /_account/… to
 // /api/account?path=…); the dev server runs the same handler (vite.config.ts).
 // Stores and logs nothing: the session token passes through in the
-// Authorization header, as the page sent it. Only the routes the drive
-// uses, and only storage keys: no management keys or members; of money,
-// the balance, a card top-up and its status alone (the service answers the
-// balance to the owner's sign-in, not to a storage key).
+// Authorization header, as the page sent it, and a signed read's
+// X-0G-Timestamp and X-0G-Signature to the balance alone. Only the routes
+// the drive uses, and only storage keys and the one management key that
+// reads the account (account:read, nothing else): no members; of money,
+// the balance, a card top-up and its status alone.
 
 const SERVICE = 'https://galileo-account-server.0g.ai'
 const MAX_BODY = 16 * 1024
@@ -32,12 +34,13 @@ const ROUTES: [string, RegExp][] = [
 
 const deny = (status: number) => new Response(null, { status })
 
-/** A key registration through here makes a storage key and nothing else. */
+/** A key registration through here makes a storage key, or a signed key that reads the account, and nothing else. */
 function storageKeyOnly(path: string, body: string): boolean {
   if (!/\/(keys|session-keys)$/.test(path) || path === '/v1/keys/nonce') return true
   try {
     const b = JSON.parse(body) as { type?: unknown; purpose?: unknown; products?: unknown; product?: unknown; scopes?: unknown }
     if (path.endsWith('/session-keys')) return b.product === 'storage'
+    if (b.type === 'signed' && b.purpose === 'mgmt') return JSON.stringify(b.scopes) === '["account:read"]' && b.products === undefined
     return b.type === 'signed' && (b.purpose ?? 'product') === 'product' && JSON.stringify(b.products) === '["storage"]' && b.scopes === undefined
   } catch {
     return false
@@ -69,6 +72,13 @@ async function relay(request: Request): Promise<Response> {
   // a top-up's retry answers the same checkout
   const idem = request.headers.get('idempotency-key')
   if (idem && /^[\w-]{1,255}$/.test(idem)) headers['idempotency-key'] = idem
+  // the read-only key's signed read of the balance
+  const ts = request.headers.get('x-0g-timestamp')
+  const sig = request.headers.get('x-0g-signature')
+  if (ts && sig && path.endsWith('/balance') && /^\d{1,12}$/.test(ts) && /^(0x)?[0-9a-fA-F]{130}$/.test(sig)) {
+    headers['x-0g-timestamp'] = ts
+    headers['x-0g-signature'] = sig
+  }
   if (body) headers['content-type'] = 'application/json'
   let up: Response
   try {
