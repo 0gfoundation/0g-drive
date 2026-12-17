@@ -132,7 +132,11 @@ export async function findDriveIn(
   return { other: card }
 }
 
-/** The wallet's drive from a drive key this device holds: the key's own root and card, or null. */
+/**
+ * The wallet's drive from a drive key this device holds: the key's own root
+ * and card, or null. Its own, even when the account holds a newer drive of
+ * the same wallet (one set up elsewhere with another key, D56).
+ */
 export async function findDriveByKey(
   net: V2Network,
   relayer: RelayerClient,
@@ -140,8 +144,15 @@ export async function findDriveByKey(
   masterKey: Uint8Array
 ): Promise<{ account: string; card: AccountCard } | null> {
   const key = deriveStorageKey(masterKey)
-  const found = await findDriveIn(net, relayer, key, wallet)
-  return found && 'card' in found && found.account === key.address.toLowerCase() ? found : null
+  const own = key.address.toLowerCase()
+  let found: AccountCard | null = null
+  await readAccountCard(relayer, key, async (c) => {
+    const k = c as AccountCard | null
+    if (k?.account !== own || !(await verifyCard(net, k, wallet, own))) return false
+    found = k
+    return true
+  })
+  return found ? { account: own, card: found } : null
 }
 
 /** The master key from a card, and a check that it is this card's drive. */

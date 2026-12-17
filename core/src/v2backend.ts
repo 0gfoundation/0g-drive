@@ -4,7 +4,7 @@ import { decryptDownloaded } from './storage.js'
 import { hexToBytes } from './keystore.js'
 import type { DownloadOpts, DownloadResult, EncryptionInput, FileMeta } from './types.js'
 import type { DriveBackend, FileUpload, ManifestWrite, StoredRef, UploadFilesOpts, UploadFilesResult } from './backend.js'
-import { HotUnavailable, RelayerClient, RelayerError, type ByteSource, type StatementSigner } from './v2relayer.js'
+import { RelayerClient, RelayerError, type ByteSource, type ReadAccess, type StatementSigner } from './v2relayer.js'
 
 /**
  * The drive's current listings: which stored version of each, by key. A
@@ -54,13 +54,39 @@ interface Commit {
   checked: Promise<void>
 }
 
+/**
+ * The files a drive stored and may still have to delete itself: what it
+ * began storing and hasn't seen named by its root yet, and what it failed
+ * to delete. The sweep deletes from these alone. An account (a person's,
+ * at the account service) may hold other drives' and other apps' files,
+ * and its file list doesn't say which key stored what (D56).
+ */
+export interface StoredJournal {
+  /** data hash (64 hex digits) → when it was added, ms */
+  entries(): Map<string, number>
+  add(hashes: string[]): void
+  remove(hashes: string[]): void
+}
+
+/** A journal kept in memory: for one session (tests, scripts). */
+export function memoryJournal(): StoredJournal {
+  const m = new Map<string, number>()
+  return {
+    entries: () => new Map(m),
+    add: (hs) => hs.forEach((h) => m.has(h) || m.set(h, Date.now())),
+    remove: (hs) => hs.forEach((h) => m.delete(h)),
+  }
+}
+
 export interface V2BackendOpts {
   onProgress?: (msg: string) => void
+  /** what this drive stored, for the sweep (default: in memory, this session only) */
+  journal?: StoredJournal
   /** files uploaded at once (each sends a few parts in parallel; the relayer allows 8 per account) */
   fileConcurrency?: number
   /** the account card to store with every root (v2account.ts); else the latest root's is kept */
   card?: unknown
-  /** read big files from hot nodes, paid per byte (default true; see HOT_MIN_BYTES) */
+  /** warm big uploads on a hot node (default true; see HOT_MIN_BYTES) */
   hot?: boolean
 }
 
@@ -81,12 +107,9 @@ const CARD_LOOKAHEAD = 8
 const ENC_PIECE = 4 * 1024 * 1024
 
 /**
- * Files at least this big are read from a hot node, paid per byte from the
- * storage balance (0.01 0G a GiB on testnet), when the account can: a
- * cached file comes about three times faster than the relayer's free 5 MiB/s.
- * Smaller ones stay free: each hot read needs a ticket of its own (most of
- * a second, and a couple a second at most), which a small file doesn't
- * repay. Uploads this big are warmed, so the first open is fast too.
+ * Uploads at least this big are warmed: a hot node caches the file at once,
+ * so its first open is fast too. (Every read is a hot read since Storage
+ * v0.4.0, D56; a small file fills the node quickly on its first read.)
  */
 export const HOT_MIN_BYTES = 16 * 1024 * 1024
 /** a just-stored file may not be readable by hash for a moment: warming tries again after these */
@@ -116,10 +139,24 @@ function cardLength(prefix: Uint8Array): number | null {
 /** Not served: a file the listing still shows a moment after its delete. */
 const isGone = (e: unknown) => e instanceof RelayerError && e.status === 404
 
+/**
+ * Listed files that couldn't be read while looking for a root: when none
+ * is found, that's no answer. A file just deleted is listed a moment
+ * longer, but every file unreadable at once (0G changing how files are
+ * read, D56) looked the same, and "no drive" then offered to set up a
+ * second one.
+ */
+export class AccountUnreadable extends Error {
+  constructor(readonly unread: number) {
+    super(`${unread} file${unread === 1 ? '' : 's'} in your 0G Storage account couldn’t be read just now, so whether it holds your drive isn’t known. Try again in a minute.`)
+    this.name = 'AccountUnreadable'
+  }
+}
+
 /** A listed file's first `n` bytes, or null when it's gone (deleted, the listing not caught up). */
-async function headListed(relayer: RelayerClient, hash: string, n: number): Promise<Uint8Array | null> {
+async function headListed(relayer: RelayerClient, hash: string, n: number, signer: StatementSigner): Promise<Uint8Array | null> {
   try {
-    return await relayer.head(hash, n)
+    return await relayer.head(hash, n, { signer })
   } catch (e) {
     if (isGone(e)) return null
     throw e
@@ -150,6 +187,7 @@ export async function readAccountCard(
 ): Promise<unknown> {
   let before: string | undefined
   let newest: unknown = null
+  let unread = 0
   for (;;) {
     const page = await relayer.list(signer, { limit: 100, before })
     // roots by their first bytes: the newest file alone first (the root,
@@ -160,20 +198,27 @@ export async function readAccountCard(
       i += batch.length
       const lengths = await Promise.all(
         batch.map(async (f) => {
-          const prefix = await headListed(relayer, strip0x(f.dataHash), PREFIX_BYTES)
+          const prefix = await headListed(relayer, strip0x(f.dataHash), PREFIX_BYTES, signer)
+          if (!prefix) unread++
           return prefix && cardLength(prefix)
         })
       )
       for (let at = 0; at < batch.length; at++) {
         if (lengths[at] === null) continue
-        const head = await headListed(relayer, strip0x(batch[at].dataHash), PREFIX_BYTES + lengths[at]!)
-        if (!head) continue
+        const head = await headListed(relayer, strip0x(batch[at].dataHash), PREFIX_BYTES + lengths[at]!, signer)
+        if (!head) {
+          unread++
+          continue
+        }
         const card = parseCard(head.subarray(PREFIX_BYTES))
         if (!accept || (await accept(card))) return card
         newest ??= card
       }
     }
-    if (!page.next || page.files.length === 0) return newest
+    if (!page.next || page.files.length === 0) {
+      if (unread > 0) throw new AccountUnreadable(unread)
+      return newest
+    }
     before = page.next
   }
 }
@@ -238,8 +283,7 @@ export class V2Backend implements DriveBackend {
   /** when refresh last read the newest root */
   private refreshedAt = 0
   private card: unknown
-  /** hot reads are left alone until then (no balance for them, or no node free) */
-  private hotPausedUntil = 0
+  private journal: StoredJournal
 
   constructor(
     readonly relayer: RelayerClient,
@@ -250,6 +294,7 @@ export class V2Backend implements DriveBackend {
     private opts: V2BackendOpts = {}
   ) {
     this.card = opts.card
+    this.journal = opts.journal ?? memoryJournal()
   }
 
   get address(): string {
@@ -294,20 +339,37 @@ export class V2Backend implements DriveBackend {
   /** The newest root among the account's files, or null for a new drive. */
   private async findRoot(): Promise<FoundRoot | null> {
     let before: string | undefined
+    let unread = 0
     for (;;) {
       const page = await this.relayer.list(this.account, { limit: 100, before })
       for (const f of page.files) {
         const hash = strip0x(f.dataHash)
         if (this.current?.hash === hash) return this.current
         if (this.notRoots.has(hash)) continue
-        const prefix = f.fileSize > PREFIX_BYTES ? await headListed(this.relayer, hash, PREFIX_BYTES) : null
-        if (prefix && cardLength(prefix) !== null) {
+        if (f.fileSize <= PREFIX_BYTES) {
+          this.notRoots.add(hash)
+          continue
+        }
+        const prefix = await headListed(this.relayer, hash, PREFIX_BYTES, this.account)
+        if (!prefix) {
+          unread++
+          continue
+        }
+        if (cardLength(prefix) !== null) {
           const found = await this.readRoot(hash, f.fileSize)
+          if (found === undefined) {
+            unread++
+            continue
+          }
           if (found) return { ...found, hash }
         }
         this.notRoots.add(hash)
       }
-      if (!page.next || page.files.length === 0) return null
+      if (!page.next || page.files.length === 0) {
+        // none found, with files unread: not "a new drive" (a change on it would hide the real one)
+        if (unread > 0) throw new AccountUnreadable(unread)
+        return null
+      }
       before = page.next
     }
   }
@@ -317,13 +379,13 @@ export class V2Backend implements DriveBackend {
    * (a person's, at the account service) may hold more than one drive's
    * files, each found by the storage key its card names.
    */
-  private async readRoot(hash: string, size: number): Promise<{ root: Root; card: unknown } | null> {
-    // deleted since it was listed (an older root, retired by a newer change): not this one
-    const got = await this.relayer.download(hash, { size }).catch((e) => {
+  private async readRoot(hash: string, size: number): Promise<{ root: Root; card: unknown } | null | undefined> {
+    // undefined: deleted since it was listed (an older root, retired by a newer change), or not readable now
+    const got = await this.relayer.download(hash, { signer: this.account }, { size }).catch((e) => {
       if (isGone(e)) return null
       throw e
     })
-    if (!got) return null
+    if (!got) return undefined
     const { blob } = got
     const bytes = new Uint8Array(await blob.arrayBuffer())
     const n = cardLength(bytes)!
@@ -358,7 +420,7 @@ export class V2Backend implements DriveBackend {
       const cached = this.texts.get(ref.h)
       if (cached !== undefined) return cached
       try {
-        const { blob } = await this.relayer.download(ref.h, { size: ref.n })
+        const { blob } = await this.relayer.download(ref.h, { signer: this.account }, { size: ref.n })
         const value = this.decryptJson<unknown>(new Uint8Array(await blob.arrayBuffer()))
         if (value === null) throw new Error('Manifest decryption failed — wrong drive key for this account')
         const text = JSON.stringify(value)
@@ -376,7 +438,12 @@ export class V2Backend implements DriveBackend {
   private async storeListing(w: ManifestWrite, onNamed?: (ref: ListingRef) => void): Promise<ListingRef> {
     const text = JSON.stringify(w.value)
     const src = new EncryptedSource(new Blob([text]), { type: 'aes256', key: this.masterKey })
-    const r = await this.relayer.upload(this.account, src, { onHashed: (h) => onNamed?.({ h, n: src.size }) })
+    const r = await this.relayer.upload(this.account, src, {
+      onHashed: (h) => {
+        this.journal.add([strip0x(h)])
+        onNamed?.({ h, n: src.size })
+      },
+    })
     this.texts.set(r.dataHash, text)
     this.notRoots.add(strip0x(r.dataHash))
     return { h: r.dataHash, n: src.size }
@@ -541,19 +608,26 @@ export class V2Backend implements DriveBackend {
         return out
       },
     }
-    const r = await this.relayer.upload(this.account, file, { after })
+    const r = await this.relayer.upload(this.account, file, { after, onHashed: (h) => this.journal.add([strip0x(h)]) })
     this.current = { root, hash: r.dataHash, card }
     // what the replaced root retired is now two changes old: stop paying for it
     if (base) void this.deleteAll(base.root.retired)
     return this.current
   }
 
-  /** Best effort, in the background: a file left behind only costs rent. */
+  /** Best effort, in the background: a file left behind only costs rent, and is journaled for the sweep. */
   private async deleteAll(hashes: string[]): Promise<void> {
-    for (const h of hashes) {
-      await this.relayer.delete(this.account, h).catch((err) => {
-        if (!(err instanceof RelayerError && (err.status === 404 || err.status === 410))) console.warn(`[drive] could not delete ${h}: ${(err as Error).message}${err instanceof RelayerError ? ` (${err.reason})` : ''}`)
-      })
+    for (const h of hashes.map(strip0x)) {
+      const gone = await this.relayer.delete(this.account, h).then(
+        () => true,
+        (err) => {
+          if (err instanceof RelayerError && (err.status === 404 || err.status === 410)) return true
+          console.warn(`[drive] could not delete ${h}: ${(err as Error).message}${err instanceof RelayerError ? ` (${err.reason})` : ''}`)
+          return false
+        }
+      )
+      if (gone) this.journal.remove([h])
+      else this.journal.add([h])
     }
   }
 
@@ -575,6 +649,7 @@ export class V2Backend implements DriveBackend {
           const src: ByteSource = f.encryption ? new EncryptedSource(plain, f.encryption) : plain
           const r = await this.relayer.upload(this.account, src, {
             onProgress: (sent, total) => opts.onItemProgress?.(i, 'sending', total ? sent / total : 1),
+            onHashed: (h) => this.journal.add([strip0x(h)]),
           })
           this.notRoots.add(strip0x(r.dataHash))
           if (src.size >= HOT_MIN_BYTES) void this.warm(strip0x(r.dataHash))
@@ -609,39 +684,20 @@ export class V2Backend implements DriveBackend {
 
   fixRecords(_files: FileMeta[]): void {}
 
+  /** A file of the drive's, read with its storage key: the account pays (D56). */
   download(meta: FileMeta, opts: DownloadOpts = {}): Promise<DownloadResult> {
-    const read = meta.size >= HOT_MIN_BYTES && this.hotAllowed() ? (hash: string, onProgress: Progress) => this.readHot(hash, onProgress) : undefined
-    return downloadV2(this.relayer, meta.rootHashes, opts, read)
+    return downloadV2(this.relayer, meta.rootHashes, { signer: this.account }, opts)
   }
 
-  private hotAllowed(): boolean {
-    return this.opts.hot !== false && Date.now() >= this.hotPausedUntil
-  }
-
-  private hotFailed(err: unknown) {
-    if (err instanceof HotUnavailable) this.hotPausedUntil = Math.max(this.hotPausedUntil, Date.now() + err.pauseMs)
-    console.info(`[drive] hot download not made, reading free: ${(err as Error).message}`)
-  }
-
-  /** A file from a hot node, else (for any reason but a missing file) from the relayer's free path. */
-  private async readHot(hash: string, onProgress: Progress): Promise<Blob> {
-    try {
-      return (await this.relayer.hotDownload(this.account, hash, { onProgress })).blob
-    } catch (err) {
-      if (err instanceof RelayerError && (err.status === 404 || err.status === 410)) throw err
-      this.hotFailed(err)
-      return (await this.relayer.download(hash, { onProgress })).blob
-    }
-  }
-
-  /** Have a hot node cache a just-uploaded file, in the background: a failure only means a slower first read. */
+  /** Have a hot node cache a just-uploaded big file, in the background: a failure only means a slower first read. */
   private async warm(hash: string): Promise<void> {
-    for (let attempt = 0; this.hotAllowed(); attempt++) {
+    if (this.opts.hot === false) return
+    for (let attempt = 0; ; attempt++) {
       try {
         return await this.relayer.warm(this.account, hash)
       } catch (err) {
         const notYet = err instanceof RelayerError && err.status === 404
-        if (!notYet || attempt >= WARM_RETRY_MS.length) return this.hotFailed(err)
+        if (!notYet || attempt >= WARM_RETRY_MS.length) return console.info(`[drive] not warmed: ${(err as Error).message}`)
         await sleep(WARM_RETRY_MS[attempt])
       }
     }
@@ -660,25 +716,40 @@ export class V2Backend implements DriveBackend {
     return Object.keys(this.current?.root.listings ?? {})
   }
 
+  /**
+   * Delete what this drive stored that nothing uses: journaled files (see
+   * StoredJournal) its root doesn't name, older than `minAgeMs` (another
+   * device's change may be about to name them). Nothing else in the account
+   * is ever deleted: other drives' and apps' files are there too (D56).
+   */
   async sweep(keep: Set<string>, minAgeMs: number): Promise<number> {
     const current = this.current
     if (!current) return 0
-    // the root, its listings, and what it retired (deleted with the next change)
-    const needed = new Set([current.hash, ...Object.values(current.root.listings).map((l) => l.h), ...current.root.retired].map(strip0x))
+    const journaled = this.journal.entries()
+    if (journaled.size === 0) return 0
+    // named by the root: deleted when a change drops them (a failed delete is journaled again)
+    const named = new Set([current.hash, ...Object.values(current.root.listings).map((l) => l.h)].map(strip0x))
+    // retired: the next change deletes them
+    const retired = new Set(current.root.retired.map(strip0x))
     const cutoff = Date.now() - minAgeMs
+    const listed = new Set<string>()
     const leftovers: string[] = []
     let before: string | undefined
     for (;;) {
       const page = await this.relayer.list(this.account, { limit: 100, before })
       for (const f of page.files) {
         const h = strip0x(f.dataHash)
+        if (!journaled.has(h)) continue
+        listed.add(h)
         // availableAt: seconds on the relayer (milliseconds accepted too); unknown means keep
         const at = !f.availableAt ? Infinity : f.availableAt < 1e12 ? f.availableAt * 1000 : f.availableAt
-        if (!needed.has(h) && !keep.has(h) && at < cutoff) leftovers.push(h)
+        if (!named.has(h) && !retired.has(h) && !keep.has(h) && at < cutoff) leftovers.push(h)
       }
       if (!page.next || page.files.length === 0) break
       before = page.next
     }
+    // no longer this sweep's: named or kept, or not stored (gone, or never finished) past the grace
+    this.journal.remove([...journaled].filter(([h, t]) => named.has(h) || keep.has(h) || (!listed.has(h) && t < cutoff)).map(([h]) => h))
     await this.deleteAll(leftovers)
     return leftovers.length
   }
@@ -686,19 +757,20 @@ export class V2Backend implements DriveBackend {
 
 /**
  * A V2 file's bytes by its data hash (a record's rootHashes, or a share
- * link's): no account or key needed to read, only to decrypt.
+ * link's), read with a key of its account or a link's grant (D56), then
+ * decrypted.
  */
 export async function downloadV2(
   relayer: RelayerClient,
   rootHashes: string[],
-  opts: DownloadOpts = {},
-  /** how to read the stored bytes: the relayer's free path unless given */
-  read?: (hash: string, onProgress: Progress) => Promise<Blob>
+  /** a key of the file's account, or a share link's grant */
+  access: ReadAccess,
+  opts: DownloadOpts = {}
 ): Promise<DownloadResult> {
   if (rootHashes.length !== 1) throw new Error('not a V2 file record')
   const onProgress: Progress = (got, total) => opts.onProgress?.(`Downloading ${got} of ${total} bytes`, total > 0 ? Math.round((got / total) * 100) : undefined)
   const hash = strip0x(rootHashes[0])
-  const blob = read ? await read(hash, onProgress) : (await relayer.download(hash, { onProgress })).blob
+  const { blob } = await relayer.download(hash, access, { onProgress })
   const stored = new Uint8Array(await blob.arrayBuffer())
   if (!opts.decryption) {
     opts.onPlainChunk?.(stored)

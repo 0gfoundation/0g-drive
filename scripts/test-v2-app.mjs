@@ -168,8 +168,9 @@ try {
   const link = await page.locator('.share-link-box input').inputValue({ timeout: 30_000 })
   await page.getByRole('button', { name: 'Close' }).click()
   const payload = parseShareLink(new URL(link).hash)?.payload
-  const sharedBytes = await downloadV2(new RelayerClient(V2_TESTNET), payload.r, { decryption: { symmetricKey: payload.k } })
-  check('a share link reads with no account', new TextDecoder().decode(sharedBytes.data) === '拉面做法:猪骨熬汤八小时。', payload?.r?.[0])
+  const sharedBytes = await downloadV2(new RelayerClient(V2_TESTNET), payload.r, { grant: payload.g }, { decryption: { symmetricKey: payload.k } })
+  const day = Math.abs(payload.x - Date.now() - 86_400_000) < 600_000
+  check('a share link reads with nothing but the link (its grant), for a day by default', new TextDecoder().decode(sharedBytes.data) === '拉面做法:猪骨熬汤八小时。' && day, `${payload?.r?.[0]} until ${new Date(payload?.x).toISOString()}`)
 
   // a recovery password: saved with the drive, no prompt
   p0 = { ...prompts }

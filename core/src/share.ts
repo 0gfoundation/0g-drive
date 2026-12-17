@@ -24,6 +24,14 @@ export interface SharePayload {
   q: number[]
   /** per-file AES-256 key, hex */
   k: string
+  /**
+   * The read grant that opens the stored file (since Storage v0.4.0 files
+   * are private to their account: D56), as the relayer takes it; absent on
+   * links made before
+   */
+  g?: string
+  /** when the grant ends, ms since the epoch */
+  x?: number
 }
 
 const B64URL_CHARS =
@@ -84,6 +92,9 @@ export interface EncryptedSharePayload {
   w: string
   /** Recipient address, for identification in the UI. */
   to: string
+  /** the read grant and when it ends, as in SharePayload */
+  g?: string
+  x?: number
   /** 1: wrapped to the recipient's derived sharing key; absent: legacy. */
   d?: 1
   /** The public key it was wrapped to (to tell a wrong key from a bad link). */

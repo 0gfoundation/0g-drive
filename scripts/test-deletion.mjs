@@ -2,15 +2,15 @@
 // testnet relayer, a fresh storage key in the test account (scripts/v2-account.mjs).
 // Delete forever and Empty trash delete the files' bytes; trash past its
 // days is deleted forever (records trashed before dates get today's);
-// the leftover sweep deletes a stored file nothing references, keeps every
-// recorded file and the drive's own listings (the drive loads intact), skips
-// files newer than its grace, and deletes nothing when a listing can't be
-// read. Every file of the run is deleted at the end. The sweep sees the
-// whole test account (any key of an account lists all its files), so it
-// may delete other runs' files: run it alone, as every funded suite is.
+// the leftover sweep deletes a file the drive stored that nothing references,
+// keeps every recorded file and the drive's own listings (the drive loads
+// intact), skips files newer than its grace, deletes nothing when a listing
+// can't be read, and never deletes a file the drive didn't store (another
+// drive's or app's in the same account, D56). Every file of the run is
+// deleted at the end.
 // Usage: npm run test:deletion
 import { ethers } from 'ethers'
-import { DriveStore, V2Backend, RelayerClient, V2_TESTNET, TRASH_PATH, folderTag } from '../core/dist/index.js'
+import { DriveStore, V2Backend, RelayerClient, V2_TESTNET, TRASH_PATH, folderTag, memoryJournal } from '../core/dist/index.js'
 import { registerTestKey, runFiles } from './lib/account.mjs'
 
 const t0 = Date.now()
@@ -30,8 +30,10 @@ console.log(`Storage key: ${account.address}`)
 
 const masterKey = crypto.getRandomValues(new Uint8Array(32))
 const card = { v: 1, account: account.address.toLowerCase() }
+// what the drive stored, shared by its stores as one device's browser keeps it
+const journal = memoryJournal()
 const newStore = (key = masterKey) =>
-  new DriveStore(new V2Backend(new RelayerClient(V2_TESTNET), account, key, { card }))
+  new DriveStore(new V2Backend(new RelayerClient(V2_TESTNET), account, key, { card, journal }))
 
 const fileKeys = new Map()
 const bytesOf = new Map()
@@ -123,10 +125,13 @@ try {
   drive = await store.loadDrive()
   check('a record trashed before dates gets today’s date and stays', wasUndated && none.length === 0 && typeof drive.trash.files[0]?.trashedAt === 'number', JSON.stringify(drive.trash.files.map((f) => f.trashedAt)))
 
-  // a leftover: stored by the account, recorded nowhere (as a failed deletion leaves)
-  const leftover = await relayer.upload(account, new Blob([crypto.getRandomValues(new Uint8Array(4096))]))
-  const leftoverHash = strip(leftover.dataHash)
-  check('a leftover file is stored', (await stored()).has(leftoverHash))
+  // a leftover: stored by the drive, recorded nowhere (as an upload whose change never stored leaves)
+  const own = await newStore().backend.uploadFiles([{ data: crypto.getRandomValues(new Uint8Array(4096)) }], {})
+  const leftoverHash = strip(own.files[0].ref.rootHashes[0])
+  // and a file of the same account the drive didn't store: another drive's, or another app's
+  const foreign = await relayer.upload(account, new Blob([crypto.getRandomValues(new Uint8Array(4096))]))
+  const foreignHash = strip(foreign.dataHash)
+  check('a leftover file and another drive’s file are stored', (await stored()).has(leftoverHash) && (await stored()).has(foreignHash))
   check('the sweep keeps files newer than its grace (a day)', (await newStore().sweepLeftovers()) === 0 && (await stored()).has(leftoverHash))
 
   // a listing that can't be read: nothing deleted
@@ -141,10 +146,11 @@ try {
   const before = await stored()
   const swept = await newStore().sweepLeftovers(0)
   const after = await goneSoon([leftoverHash])
-  // (other runs' files older than the grace count too: the account is shared)
-  check('the sweep deletes the leftover', swept >= 1 && after.length === 0, `${swept} deleted`)
+  check('the sweep deletes the leftover', swept === 1 && after.length === 0, `${swept} deleted`)
   const now = await stored()
   check('…and nothing else: e’s bytes and the drive’s listings stay', now.has(hashesOf([e])[0]) && now.size === before.size - 1, `${before.size} → ${now.size} files`)
+  check('a file the drive didn’t store is never swept, however old', now.has(foreignHash) && (await newStore().sweepLeftovers(0)) === 0 && (await stored()).has(foreignHash))
+  check('what the drive’s root names leaves the journal', !journal.entries().has(hashesOf([e])[0]) && !journal.entries().has(leftoverHash), `${journal.entries().size} journaled`)
   drive = await newStore().loadDrive()
   check('the drive loads intact after the sweep', drive.trash?.files.length === 1 && drive.trash.files[0].id === e.id)
 } catch (err) {

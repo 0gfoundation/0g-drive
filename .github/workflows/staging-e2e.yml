@@ -51,6 +51,8 @@ jobs:
       - run: node scripts/test-v2-sdk.mjs
       - run: node scripts/test-browser-e2e.mjs "$STAGING_URL"
       - run: node scripts/test-password-recovery.mjs "$STAGING_URL"
+      # one drive per wallet and account, and share links with their read grant (D56)
+      - run: node scripts/test-one-drive.mjs "$STAGING_URL"
       - if: github.event.schedule == '0 4 * * 1' || inputs.assistant
         run: node scripts/test-assistant.mjs "$STAGING_URL"
       - if: always()

@@ -95,13 +95,13 @@ async function inPage({ masterKeyHex, mib, partChunks }) {
   t = performance.now()
   const listed = await client.list(key)
   const newest = listed.files[0]
-  const rootBack = new Uint8Array(await (await client.download(newest.dataHash)).blob.arrayBuffer())
+  const rootBack = new Uint8Array(await (await client.download(newest.dataHash.replace(/^0x/, ""), { signer: key })).blob.arrayBuffer())
   const magic = new TextDecoder().decode(rootBack.slice(0, 13))
   const found = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rootBack.slice(13, 25) }, aes, rootBack.slice(25))))
   step('find root', { listed: listed.files.map((f) => f.dataHash), newestIsRoot: newest.dataHash === rootUp.dataHash && magic === '0GDRIVE-ROOT1', rootNamesFile: found.files[0].hash === up.dataHash })
 
   t = performance.now()
-  const down = await client.download(up.dataHash, { size: file.size })
+  const down = await client.download(up.dataHash, { signer: key }, { size: file.size })
   const back = await hashBlob(down.blob, info.chunkSize)
   step('download', { bytes: down.blob.size, resumes: down.resumes, sameHash: back.dataHash === up.dataHash })
 
@@ -138,7 +138,13 @@ async function run(engine, label, viewport, partChunks) {
         return route.abort('connectionreset')
       }
     }
-    if (req.method() === 'GET' && /^\/v1\/files\/[0-9a-f]{64}$/.test(url.pathname) && !req.headers().range && net.cut === 0 && net.puts > 0) {
+    return route.continue()
+  })
+  // reads come from a hot node, on a ticket the relayer hands out (Storage v0.4.0)
+  const hot = (u) => u.origin !== new URL(V2_TESTNET.relayer).origin && u.origin !== ORIGIN && /^\/v1\/files\/(0x)?[0-9a-f]{64}$/.test(u.pathname)
+  await context.route(hot, async (route) => {
+    const req = route.request()
+    if (req.method() === 'GET' && !req.headers().range && net.cut === 0 && net.puts > 0) {
       const res = await route.fetch()
       const body = await res.body()
       if (body.length > 4 << 20) {

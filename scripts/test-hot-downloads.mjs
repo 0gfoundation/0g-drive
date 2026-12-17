@@ -1,11 +1,11 @@
-// Hot downloads and the free path's limits, against the testnet relayer and
-// its hot nodes, with a fresh storage key in the test account (scripts/v2-account.mjs).
-// Free reads keep to the relayer's 2 in flight per address (no 429s, small
-// reads first); a big upload is warmed on a hot node; a big file is read
-// from a hot node, paid per byte, and a small one from the free path; a
-// key the account refuses, a node serving wrong bytes and a failing node
-// each fall back or move on and still give the file. Every file is deleted
-// at the end.
+// Reads since Storage v0.4.0 (D56), against the testnet relayer and its hot
+// nodes, with a fresh storage key in the test account (scripts/v2-account.mjs).
+// Every read is a ticket signed by the drive's key and a hot node's answer:
+// none from the relayer's old free path, many at once with none refused, a
+// file's first bytes read twice on one ticket; a big upload is warmed; a key
+// the account doesn't know is refused, never read some other way; a node
+// serving wrong bytes and a failing node are each left for another, and the
+// file still arrives whole. Every file is deleted at the end.
 // Usage: npm run test:hot-downloads
 import { ethers } from 'ethers'
 import { randomBytes } from 'node:crypto'
@@ -103,80 +103,62 @@ const tickets = since(uploadStart).filter((e) => e.kind === 'ticket')
 check('only the big upload asks for a ticket', tickets.length >= 1 && tickets.every((e) => e.path.includes(bigHash)), `${tickets.length} ticket requests`)
 await sleep(20_000) // the node fills the whole file in the background
 
-// --- the free path's limit
+// --- every read: a ticket and a hot node, many at once
 {
-  const raw = await Promise.all(files.slice(1, 7).map((f) => realFetch(`${V2_TESTNET.relayer}/v1/files/${f.meta.rootHashes[0].slice(2)}`).then(async (r) => (await r.arrayBuffer(), r.status))))
-  console.log(`${stamp()} (6 free reads at once, unlimited: ${raw.filter((s) => s === 429).length} refused 429)`)
-  await sleep(1500)
   const i = log.length
   maxInFlightFree = 0
   const relayer = main.relayer
   const results = await Promise.all([
-    ...files.slice(1).map((f) => relayer.head(f.meta.rootHashes[0].slice(2), 20)),
+    ...files.slice(1).map((f) => relayer.head(f.meta.rootHashes[0].slice(2), 20, { signer: account })),
     ...files.slice(1, 5).map((f) => read(f)),
   ])
-  const refused = since(i).filter((e) => e.kind === 'free' && e.status === 429).length
-  check('12 free reads at once: none refused 429', refused === 0, `${refused} refused`)
-  check('at most 2 free reads in flight', maxInFlightFree <= 2, `max ${maxInFlightFree}`)
-  check('they all read right', results.slice(8).every((r, k) => same(r.data, files[1 + k].bytes)))
-  check('a small file is read free, with no ticket', since(i).every((e) => e.kind !== 'ticket' && e.kind !== 'hot'))
-}
-
-// --- small reads go before a big free read waiting with them
-{
-  // two big reads hold both slots; a third waits, then a small one: the small one is sent first
-  const free = backend(account, { hot: false })
-  const i = log.length
-  const reads = [read(big, free), read(big, free), read(big, free)]
-  await sleep(300)
-  reads.push(free.relayer.head(files[2].meta.rootHashes[0].slice(2), 20))
-  await Promise.all(reads)
-  const sent = since(i).filter((e) => e.kind === 'free').map((e) => (e.range ? 'small' : 'big'))
-  check('a small read is sent before a big one queued ahead of it', sent.join(' ') === 'big big small big', sent.join(' '))
+  const refused = since(i).filter((e) => e.status === 429).length
+  check('12 reads at once: none refused 429', refused === 0, `${refused} refused`)
+  check('they all read right', results.slice(8).every((r, k) => same(r.data, files[1 + k].bytes)) && results.slice(0, 8).every((h) => h.length === 20))
+  check('none from the relayer’s old free path: each a ticket, then a hot node', since(i).every((e) => e.kind !== 'free') && since(i).filter((e) => e.kind === 'ticket').length >= 12)
+  const j = log.length
+  await relayer.head(files[1].meta.rootHashes[0].slice(2), 40, { signer: account })
+  check('a file’s first bytes read again on the same ticket', since(j).every((e) => e.kind !== 'ticket') && since(j).some((e) => e.kind === 'hot'))
 }
 
 // --- a big file from a hot node
 {
   const i = log.length
-  let a = performance.now()
+  const a = performance.now()
   const r = await read(big)
-  const hotSecs = (performance.now() - a) / 1000
+  const secs = (performance.now() - a) / 1000
   const hot = since(i).filter((e) => e.kind === 'hot')
   check('a big file is read from a hot node', hot.length >= 1 && hot.every((e) => e.status === 200 || e.status === 206), hot.map((e) => `${e.host} ${e.status}`).join(', '))
-  check('… and not from the free path', since(i).every((e) => e.kind !== 'free'))
   check('… and decrypts to the bytes stored', same(r.data, big.bytes))
-  a = performance.now()
-  const f = await read(big, backend(account, { hot: false }))
-  const freeSecs = (performance.now() - a) / 1000
-  check('the same file read free', same(f.data, big.bytes))
   const mb = big.bytes.length / 1024 / 1024
-  console.log(`${stamp()} ${mb.toFixed(0)} MB: hot ${hotSecs.toFixed(1)} s (${(mb / hotSecs).toFixed(1)} MB/s), free ${freeSecs.toFixed(1)} s (${(mb / freeSecs).toFixed(1)} MB/s)`)
+  console.log(`${stamp()} ${mb.toFixed(0)} MB in ${secs.toFixed(1)} s (${(mb / secs).toFixed(1)} MB/s)`)
 }
 
-// --- a key the account service refuses (here: one never registered) reads free, and stops asking
+// --- a key the account doesn't know: refused, and nothing read some other way
 {
-  const poor = backend(ethers.Wallet.createRandom())
+  const stranger = backend(ethers.Wallet.createRandom())
   const i = log.length
-  const r = await read(big, poor)
+  const err = await read(files[1], stranger).then(() => null, (e) => e)
   const asked = since(i).filter((e) => e.kind === 'ticket')
-  check('a key the account refuses is refused a ticket (401)', asked.length === 1 && asked[0].status === 401, asked.map((e) => e.status).join(','))
-  check('… and reads the file free instead', same(r.data, big.bytes) && since(i).some((e) => e.kind === 'free'))
-  const j = log.length
-  await read(big, poor)
-  check('… and asks for no ticket on its next read', since(j).every((e) => e.kind !== 'ticket'))
+  check('a key the account doesn’t know is refused a ticket, and reads nothing', err !== null && asked.length >= 1 && asked.every((e) => e.status === 401 || e.status === 403) && since(i).every((e) => e.kind !== 'free' && e.kind !== 'hot'),
+    `${err?.message} · ${asked.map((e) => e.status).join(',')}`)
 }
 
-// --- a hot node serving wrong bytes: the file is checked, and read free
+// --- a hot node serving wrong bytes: caught, and another node gives the file
 {
+  let once = false
   hotHook = async (res) => {
+    if (once) return null
+    once = true
     const bytes = new Uint8Array(await res.arrayBuffer())
     bytes[bytes.length >> 1] ^= 0xff
     return new Response(bytes, { status: res.status, headers: res.headers })
   }
   const i = log.length
-  const r = await read(big, backend())
+  const r = await read(big, backend()).then((x) => x, (e) => e)
   hotHook = null
-  check('wrong bytes from a hot node are caught; the file is read free', same(r.data, big.bytes) && since(i).some((e) => e.kind === 'free'))
+  const asked = since(i).filter((e) => e.kind === 'ticket')
+  check('wrong bytes from a hot node are caught; another node gives the file', same(r.data ?? new Uint8Array(), big.bytes) && asked.length >= 2, r.message ?? `${asked.length} tickets`)
 }
 
 // --- a hot node failing: the next ticket avoids it

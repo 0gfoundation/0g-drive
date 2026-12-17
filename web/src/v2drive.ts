@@ -1,10 +1,7 @@
-// The drive on 0G Storage V2 (docs/decisions.md D18, D19): the relayer,
-// the wallet's drive account and its card, setup, and reads that need no
-// account (share links). The app keeps no V1 drive code.
-// The drive on 0G Storage V2 (docs/decisions.md D18, D19, D48): the relayer,
-// the user's account at the 0G account service and the drive's storage key
-// in it, the drive's card, setup, and reads that need no account (share
-// links). The app keeps no V1 drive code.
+// The drive on 0G Storage V2 (docs/decisions.md D18, D19, D48, D56): the
+// relayer, the user's account at the 0G account service and the drive's
+// storage key in it, the drive's card, setup, and share links, read with
+// their grant. The app keeps no V1 drive code.
 import {
   AccountService,
   AccountServiceError,
@@ -32,6 +29,7 @@ import {
   type ServiceAccount,
   type Balance,
   type Standing,
+  type StoredJournal,
 } from '@0gdrive/core'
 
 export const V2 = V2_TESTNET
@@ -214,6 +212,17 @@ export function lookupDriveByKey(address: string, masterKey: Uint8Array) {
 }
 
 /**
+ * The wallet's drive in the account of the drive key on this device,
+ * whichever key it is (or `other`: another wallet's, or null: none). A
+ * key whose own drive isn't there may be left from an earlier setup: if
+ * the account has the wallet's drive, that one is to be restored, never
+ * a second made beside it (D56).
+ */
+export function lookupDriveInAccountOf(address: string, masterKey: Uint8Array) {
+  return findDriveIn(V2, relayer, deriveStorageKey(masterKey), address)
+}
+
+/**
  * Register the drive's storage key (from the drive key) in the signed-in
  * account: what it stores is the account's, and the account pays. Once,
  * ever: a key registered already (an interrupted setup) is left as it is.
@@ -247,7 +256,48 @@ export function keyMatches(masterKey: Uint8Array, card: AccountCard): boolean {
 }
 
 export function backendFor(masterKey: Uint8Array, card?: AccountCard | null) {
-  return new V2Backend(relayer, deriveStorageKey(masterKey), masterKey, card ? { card } : {})
+  const key = deriveStorageKey(masterKey)
+  return new V2Backend(relayer, key, masterKey, { journal: storedJournal(key.address), ...(card ? { card } : {}) })
+}
+
+/**
+ * What this drive stored from this device and may still have to delete
+ * (StoredJournal, D56), kept in this browser. Blocked storage: this
+ * session's alone, and the sweep then deletes less, never more.
+ */
+function storedJournal(storageKey: string): StoredJournal {
+  const at = `0gdrive:stored:${storageKey.toLowerCase()}`
+  let mem = new Map<string, number>()
+  const read = (): Map<string, number> => {
+    try {
+      const raw = localStorage.getItem(at)
+      if (raw) mem = new Map(Object.entries(JSON.parse(raw) as Record<string, number>))
+    } catch {
+      // storage blocked or the entry damaged: what this session saw
+    }
+    return mem
+  }
+  const write = (m: Map<string, number>) => {
+    mem = m
+    try {
+      localStorage.setItem(at, JSON.stringify(Object.fromEntries(m)))
+    } catch {
+      // as above
+    }
+  }
+  return {
+    entries: () => new Map(read()),
+    add: (hs) => {
+      const m = read()
+      const n = m.size
+      for (const h of hs) if (!m.has(h)) m.set(h, Date.now())
+      if (m.size !== n) write(m)
+    },
+    remove: (hs) => {
+      const m = read()
+      if (hs.filter((h) => m.delete(h)).length) write(m)
+    },
+  }
 }
 
 type Signer = Parameters<typeof signBinding>[0] & Parameters<typeof signForKeys>[0]
@@ -339,9 +389,18 @@ export async function withPassword(card: AccountCard, masterKey: Uint8Array, pas
   return makeCard({ wallet: card.wallet, account: card.account, binding: card.binding, masterKey, password, previous: card })
 }
 
-/** A shared or record-named file's bytes: reads need no account. */
-export function readV2(rootHashes: string[], opts?: DownloadOpts) {
-  return downloadV2(relayer, rootHashes, opts)
+/** A shared file's bytes, read with its link's grant: the account that shared it pays (D56). */
+export function readShared(rootHashes: string[], grant: string, opts?: DownloadOpts) {
+  return downloadV2(relayer, rootHashes, { grant }, opts)
+}
+
+/** How long a share link may last, in days: 0G's read grants live 7 days at most. */
+export const SHARE_DAYS = [1, 3, 7] as const
+
+/** A read grant for one of the drive's files, signed by its storage key: no prompt (D56). */
+export function shareGrant(masterKey: Uint8Array, rootHashes: string[], days: number) {
+  if (rootHashes.length !== 1) throw new Error('not a V2 file record')
+  return relayer.signReadGrant(deriveStorageKey(masterKey), rootHashes[0].replace(/^0x/i, '').toLowerCase(), days * 86400)
 }
 
 /** The account refused for money (not funded, its 7 days of runway, a budget): status 402. */
