@@ -141,11 +141,11 @@ async function onlyThisRun(context) {
 }
 
 /** Are all these files gone from the relayer (a read answers 404)? Waits out a short lag. */
-async function allGone(hashes) {
+async function allGone(hashes, signer) {
   const relayer = new RelayerClient(V2_TESTNET)
   const left = new Set(hashes)
   for (let i = 0; i < 20 && left.size; i++) {
-    for (const h of [...left]) await relayer.head(h, 1).then(() => undefined, (e) => e.status === 404 && left.delete(h))
+    for (const h of [...left]) await relayer.head(h, 1, { signer }).then(() => undefined, (e) => e.status === 404 && left.delete(h))
     if (left.size) await new Promise((r) => setTimeout(r, 3000))
   }
   return left.size === 0
@@ -320,7 +320,7 @@ try {
   const asked = await confirmDeleteEverything(p2)
   await p2.locator('.lost-emptied').waitFor({ timeout: 5 * 60_000 })
   const said = await p2.locator('.lost-emptied').textContent()
-  const gone1 = await allGone(listed1.map((f) => f.dataHash))
+  const gone1 = await allGone(listed1.map((f) => f.dataHash.replace(/^0x/, "")), deriveStorageKey(hexToBytes(masterKeyHex)))
   check('read-only: “Delete everything…” names what goes, wants DELETE typed, deletes every file of the account, then closes the drive and says so',
     asked.refused && asked.count > 0 && asked.count <= listed1.length && /Deleted all \d+ files/.test(said ?? '') && !(await p2.locator('.ro-badge').count()) && gone1,
     JSON.stringify({ ...asked, message: undefined, listed: listed1.length, said, gone: gone1 }))
@@ -379,7 +379,7 @@ try {
   const asked2 = await confirmDeleteEverything(p4)
   await p4.locator('.lost-emptied').waitFor({ timeout: 5 * 60_000 })
   const said2 = await p4.locator('.lost-emptied').textContent()
-  const gone2 = await allGone(before2.map((f) => f.dataHash))
+  const gone2 = await allGone(before2.map((f) => f.dataHash.replace(/^0x/, "")), deriveStorageKey(hexToBytes(masterKeyHex2)))
   check('the email alone (no wallet, no password): “Delete everything in this account” deletes every file the account stores',
     asked2.refused && asked2.count === before2.length && before2.length > 0 && /Deleted all \d+ files/.test(said2 ?? '') && gone2,
     JSON.stringify({ ...asked2, message: undefined, listed: before2.length, said2, gone: gone2 }))

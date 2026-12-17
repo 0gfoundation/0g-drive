@@ -102,17 +102,17 @@ await page.addInitScript(() => {
 })
 
 
-// downloads of the file itself from the relayer (GET /v1/files/<its data
-// hash>); the drive's listings and root come from there too, but under
-// other hashes. Not counted: a read of its first bytes (Range bytes=0-19),
+// downloads of the file itself: from a hot node, on a ticket (GET
+// /v1/files/<its data hash>, Storage v0.4.0, D56); the drive's listings and
+// root come from there too, but under other hashes. Not counted: a read of its first bytes (Range bytes=0-19),
 // how the drive tells its root from its other files on load — the file is
 // read so when it was stored close to the root (not a download, 20 bytes)
 let fileHash = ''
 const firstBytes = (req) => Number(/^bytes=0-(\d+)$/.exec(req.headers()['range'] ?? '')?.[1] ?? Infinity) < 1024
 page.on('requestfinished', (req) => {
   const u = new URL(req.url())
-  if (u.origin === new URL(V2_TESTNET.relayer).origin && u.pathname.startsWith('/v1/files/') && !firstBytes(req)) {
-    net.push({ at: Date.now() - t0, hash: u.pathname.split('/')[3], ms: Math.round(req.timing().responseEnd) })
+  if (req.method() === 'GET' && u.origin !== new URL(V2_TESTNET.relayer).origin && /^\/v1\/files\/(0x)?[0-9a-f]{64}$/.test(u.pathname) && !firstBytes(req)) {
+    net.push({ at: Date.now() - t0, hash: u.pathname.split('/')[3].replace(/^0x/, ''), ms: Math.round(req.timing().responseEnd) })
   }
 })
 page.on('requestfailed', (req) => {

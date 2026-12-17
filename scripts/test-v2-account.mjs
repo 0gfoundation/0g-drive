@@ -6,8 +6,11 @@
 // wallet told the account holds someone else's drive, a password change, an
 // impostor card in the account, the drive found from its key alone, the
 // card found under 510 newer files, a file still listed after its delete
-// (the relayer serves it no more) skipped, a shared file read with no
-// account, and a purged file deleted. The run's files are deleted and its keys revoked
+// (the relayer serves it no more) skipped, an account whose files can't be
+// read at all is an error and never "no drive", a second drive of the same
+// wallet in the account doesn't hide the first from its own key, a shared
+// file read with its link's grant alone (and not without it), and a purged
+// file deleted. The run's files are deleted and its keys revoked
 // at the end. Keys are registered in the test account (scripts/v2-account.mjs).
 // Usage: npm run test:v2-account
 import { ethers } from 'ethers'
@@ -24,6 +27,8 @@ import {
   findDriveIn,
   findDriveByKey,
   readAccountCard,
+  AccountUnreadable,
+  RelayerError,
   unlockCardBySignature,
   unlockCardByPassword,
   downloadV2,
@@ -121,10 +126,31 @@ try {
     viaLag?.account === account.address.toLowerCase() && Array.isArray(lagDrive?.paths) && lagDrive.paths.includes('Docs'),
     JSON.stringify({ card: viaLag?.account ?? viaLag?.message, paths: lagDrive?.paths ?? lagDrive?.message }))
 
-  // ── a share link: the data hash and the file key, no account ──
+  // ── every listed file unreadable at once (0G changing how files are read): an error, never "no drive" ──
+  class Unreadable404 extends RelayerClient {
+    async head() {
+      throw new RelayerError(404, { code: 'NotFound', message: 'not found' })
+    }
+    async download() {
+      throw new RelayerError(404, { code: 'NotFound', message: 'not found' })
+    }
+  }
+  const blind = await findDriveIn(V2_TESTNET, new Unreadable404(V2_TESTNET), finder, user.address).then((r) => r, (e) => e)
+  const blindDrive = await new DriveStore(new V2Backend(new Unreadable404(V2_TESTNET), restored, bySig)).loadDrive().then((d) => d, (e) => e)
+  check('an account whose files can’t be read: an error, not "no drive" (nor an empty drive)',
+    blind instanceof AccountUnreadable && blindDrive instanceof AccountUnreadable, `${blind?.message ?? JSON.stringify(blind)} | ${blindDrive?.message ?? 'a drive'}`)
+
+  // ── a share link: the data hash, the file key and a read grant; nothing else ──
   const ref = up.files[0].ref
-  const shared = await downloadV2(new RelayerClient(V2_TESTNET), ref.rootHashes, { decryption: { symmetricKey: fileKey } })
-  check('a shared file reads with no account', new TextDecoder().decode(shared.data) === 'shared over V2')
+  const hash = ref.rootHashes[0].replace(/^0x/, '')
+  const { grant, expiresAt } = await relayer.signReadGrant(restored, hash, 3600)
+  const shared = await downloadV2(new RelayerClient(V2_TESTNET), ref.rootHashes, { grant }, { decryption: { symmetricKey: fileKey } })
+  check('a shared file reads with its link’s grant, no account', new TextDecoder().decode(shared.data) === 'shared over V2' && Math.abs(expiresAt - Date.now() - 3600_000) < 120_000)
+  const outsider = ethers.Wallet.createRandom()
+  const noGrant = await downloadV2(new RelayerClient(V2_TESTNET), ref.rootHashes, { signer: outsider }).then(() => 'read', (e) => `${e.status ?? ''} ${e.message}`)
+  const strangersGrant = (await relayer.signReadGrant(outsider, hash, 3600)).grant
+  const forged = await downloadV2(new RelayerClient(V2_TESTNET), ref.rootHashes, { grant: strangersGrant }).then(() => 'read', (e) => `${e.status ?? ''} ${e.message}`)
+  check('…and not without it: a key of no account, or a grant another key signed', noGrant !== 'read' && forged !== 'read', `${noGrant} | ${forged}`)
 
   const lookup = afterChanges
   // ── a password change keeps the signature recovery ──
@@ -158,6 +184,21 @@ try {
   const byOtherWallet = await findDriveByKey(V2_TESTNET, relayer, attacker.address, masterKey)
   check('found from the drive key alone; not from a key whose card the wallet didn\'t sign, nor for another wallet',
     byKey?.account === account.address.toLowerCase() && byKey.card.binding === binding && byFakeKey === null && byOtherWallet === null)
+
+  // ── a second drive of the same wallet in the account (set up on another device with another key), newer ──
+  const masterKey2 = crypto.getRandomValues(new Uint8Array(32))
+  const account2 = deriveStorageKey(masterKey2)
+  await register(account2)
+  const binding2 = await signBinding(user, user.address, account2.address)
+  const card2nd = await makeCard({ wallet: user.address, account: account2.address, binding: binding2, masterKey: masterKey2, recoveryKey, shareKey: shareKey.pubKey })
+  await new V2Backend(new RelayerClient(V2_TESTNET), account2, masterKey2, { card: card2nd }).saveCard(card2nd)
+  const firstByKey = await findDriveByKey(V2_TESTNET, relayer, user.address, masterKey)
+  const secondByKey = await findDriveByKey(V2_TESTNET, relayer, user.address, masterKey2)
+  const inAccount = await findDriveIn(V2_TESTNET, relayer, deriveStorageKey(masterKey2), user.address)
+  check('a newer second drive of the wallet doesn’t hide the first from its own key; each key finds its own',
+    firstByKey?.account === account.address.toLowerCase() && secondByKey?.account === account2.address.toLowerCase(),
+    `${firstByKey?.account} | ${secondByKey?.account}`)
+  check('the account is seen to hold the wallet’s drive from any of its keys (setup then restores, never adds one)', inAccount && 'card' in inAccount && inAccount.card.wallet === user.address.toLowerCase())
 
   // ── purge: the file itself is deleted ──
   await store.removeFileRecord('Docs', 'f1')

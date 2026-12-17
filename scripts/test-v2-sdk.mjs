@@ -2,7 +2,8 @@
 // Node.js SDK (@0glabs/0g-storage-v2-ts-sdk, a dev dependency), on the
 // testnet: the same network constants, the same standing for one key, files
 // either one stores read back by the other byte for byte under the same data
-// hash, the same listing, and each deleting the other's files. A protocol
+// hash, the same listing, read grants (share links) each one signs opening
+// the file for the other, and each deleting the other's files. A protocol
 // change the SDK follows and the drive doesn't fails here. One fresh storage
 // key, registered in the test account (scripts/v2-account.mjs), used by
 // both; the run's files are deleted and the key revoked at the end.
@@ -11,7 +12,7 @@ import { ethers } from 'ethers'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { StorageClient, TESTNET } from '@0glabs/0g-storage-v2-ts-sdk'
+import { StorageClient, TESTNET, decodeGrant } from '@0glabs/0g-storage-v2-ts-sdk'
 import { RelayerClient, V2_TESTNET, hashBlob } from '../core/dist/index.js'
 import { registerTestKey, runFiles } from './lib/account.mjs'
 
@@ -67,7 +68,7 @@ try {
     const up = await sdk.upload(bytes)
     const dataHash = up.dataHash.replace(/^0x/, '')
     check(`${name} (${n} B) stored by the SDK: the drive's data hash is the SDK's`, mine.dataHash === dataHash, dataHash)
-    const { blob } = await ours.download(dataHash, { size: n })
+    const { blob } = await ours.download(dataHash, { signer: key }, { size: n })
     check(`…and the drive downloads it whole`, same(new Uint8Array(await blob.arrayBuffer()), bytes))
   }
 
@@ -82,6 +83,28 @@ try {
     const status = await sdk.fileStatus(up.dataHash).catch((e) => ({ status: `error: ${e.message}` }))
     check('…and the network has it available, its size as stored', status.status === 'AVAILABLE' && Number(status.size) === n, `${status.status} ${status.size ?? ''}`)
   }
+
+  // ── read grants (share links): each one's opens the file for the other
+  const shared = bySdk[0]
+  const theirLink = await sdk.share(shared.dataHash, { expiresInSecs: 3600 })
+  const viaTheirs = await ours.download(shared.dataHash, { grant: theirLink.grant }).then(async (r) => same(new Uint8Array(await r.blob.arrayBuffer()), shared.bytes), (e) => e.message)
+  check('the SDK’s share link: the drive reads the file with its grant alone', viaTheirs === true, String(viaTheirs))
+  const mine = await ours.signReadGrant(key, shared.dataHash, 3600)
+  const parsed = decodeGrant(mine.grant)
+  const signer = ethers.verifyTypedData(
+    { name: '0G Storage', version: '1', chainId: TESTNET.chainId, verifyingContract: TESTNET.storagePayouts },
+    { Read: [{ name: 'dataHash', type: 'bytes32' }, { name: 'signedAt', type: 'uint64' }, { name: 'expiresAt', type: 'uint64' }] },
+    { dataHash: '0x' + shared.dataHash, signedAt: parsed.signedAt, expiresAt: parsed.expiresAt },
+    ethers.hexlify(parsed.signature.slice(0, 64)) + (parsed.signature[64] + 27).toString(16)
+  )
+  check('the drive’s grant has the SDK’s form: a Read of this file for an hour, signed by the key',
+    !parsed.object && ethers.hexlify(parsed.hash) === '0x' + shared.dataHash && parsed.expiresAt - parsed.signedAt === 3600n && signer === key.address,
+    `${mine.grant.length} chars, signer ${signer}`)
+  const anon = await StorageClient.connect({ relayer: TESTNET.relayer })
+  const linkPath = join(dir, 'via-grant')
+  const viaMine = await anon.download(shared.dataHash, linkPath, { grant: mine.grant }).then(async () => same(await readFile(linkPath), shared.bytes), (e) => e.message)
+  await anon.close()
+  check('…and the SDK, with no key, reads the file with it', viaMine === true, String(viaMine))
 
   // ── listing: the same files, the same order
   const all = [...bySdk, ...byUs].map((f) => f.dataHash)

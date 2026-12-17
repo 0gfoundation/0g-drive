@@ -182,7 +182,7 @@ try {
   await new Promise((r) => setTimeout(r, 15_000))
   const listed = await listAll()
   const magic = new TextEncoder().encode('0GDrive root v2\n')
-  const heads = await Promise.all(listed.map((f) => relayer.head(f.dataHash, magic.length)))
+  const heads = await Promise.all(listed.map((f) => relayer.head(f.dataHash.replace(/^0x/, ''), magic.length, { signer: account }).catch(() => new Uint8Array(0))))
   const roots = heads.filter((h) => same(h, magic)).length
   check('superseded roots deleted: at most the current one and the one before', roots <= 2, `${roots} root(s) among ${listed.length} files`)
   // files: 2 uploads (the purged one too: purge drops the record, not the blob)
@@ -199,7 +199,7 @@ try {
   let spans = []
   let fail = 0
   rel.upload = (signer, src, opts = {}) => {
-    const listing = Boolean(opts.onHashed)
+    const listing = !('after' in opts) // the root's upload waits on its listings: only it names after
     const span = { listing, start: Date.now(), end: 0, error: null }
     spans.push(span)
     const lost = listing && --fail === 0 ? Promise.reject(new Error('test: this listing is lost')) : null

@@ -62,8 +62,11 @@ import {
   isUnregistered,
   keyMatches,
   lookupDriveByKey,
+  lookupDriveInAccountOf,
   lookupDriveIn,
-  readV2,
+  readShared,
+  shareGrant,
+  SHARE_DAYS,
   registerDriveKey,
   registerReadKey,
   restoreByPassword as unlockByPassword,
@@ -639,9 +642,12 @@ function ShareView({
       if (privateKey === null) return // wallet picker dismissed
       // links made before the drive moved to V2 name V1 files (with their txSeqs), which are gone
       if (p.q?.length) throw new Error('This link is from 0GDrive’s previous storage network, which is no longer used. Ask the sender for a new link.')
+      // since 0G Storage v0.4.0 a file opens only with a grant in its link (D56)
+      if (!p.g) throw new Error('This link was made before 0G Storage made files private (December 2026), so it no longer opens the file. Ask the sender for a new link.')
+      if (p.x && p.x < Date.now()) throw new Error(`This link ended on ${new Date(p.x).toLocaleString()}. Ask the sender for a new link.`)
       setBusy('Downloading…')
       const fileKey = mode === 'link' ? p.k : await unwrapFileKeyWithPrivateKey(privateKey, p.w)
-      const res = await readV2(p.r, {
+      const res = await readShared(p.r, p.g, {
         decryption: { symmetricKey: fileKey },
         onProgress: (msg) => log(`${p.n}: ${msg}`),
       })
@@ -673,6 +679,7 @@ function ShareView({
           <h2><Icon name="file" /> {p.n}</h2>
           <p className="muted">
             {fmtSize(p.z)} · {p.m} · shared via {mode === 'link' ? 'secret link' : 'encrypted link'}
+            {p.x ? <> · {p.x < Date.now() ? 'ended' : 'opens until'} {new Date(p.x).toLocaleString()}</> : null}
           </p>
           {viaWallet && (
             <p className="muted">
@@ -868,6 +875,8 @@ export default function App() {
   const [previewFor, setPreviewFor] = useState<FileMeta | null>(null)
   const [shareLink, setShareLink] = useState<string | null>(null)
   const [shareBusy, setShareBusy] = useState<string | null>(null)
+  /** how long a new share link opens the file, in days (D56) */
+  const [shareDays, setShareDays] = useState<number>(SHARE_DAYS[0])
   const [shareError, setShareError] = useState<string | null>(null)
   const [shared, setShared] = useState<
     { mode: 'link' | 'encrypted'; payload: SharePayload | EncryptedSharePayload } | null
@@ -1028,6 +1037,8 @@ export default function App() {
           try {
             found = await lookupDriveByKey(address, hexToBytes(local))
             localKeyKnown = true
+            // none of its own: the key may be left from an earlier setup, and the account hold the wallet's drive (D56)
+            if (!found) found = await lookupDriveInAccountOf(address, hexToBytes(local))
           } catch (err) {
             // the key isn't registered: its setup stopped before that
             if (!isUnregistered(err)) throw err
@@ -1320,8 +1331,22 @@ export default function App() {
       setRestoreError('Sign in to 0G Storage with your email first: your drive’s files belong to that account.')
       return null
     }
+    // one drive per account: never a second beside the one there (D56)
+    setRestoreBusy('Checking your 0G Storage account…')
+    const there = await lookupDriveInAccountOf(address, hexToBytes(keyHex))
+    if (there && 'other' in there) {
+      setOtherWallet(there.other.wallet)
+      adoptCard(null)
+      return null
+    }
+    if (there && !keyMatches(hexToBytes(keyHex), there.card)) {
+      adoptCard(there.card)
+      setMasterKeyHex(null)
+      setRestoreError('Your 0G Storage account already has this wallet’s drive. Restore it below; the key on this device was from an earlier setup.')
+      return null
+    }
     return keyHex
-  }, [storageSignIn])
+  }, [storageSignIn, adoptCard])
 
   /**
    * Set up this wallet's drive: its key registered with 0G Storage, then 3
@@ -1849,11 +1874,14 @@ export default function App() {
     [masterKeyHex, log]
   )
 
-  /** A drive file's bytes, from the drive's backend (reads need no account, so also before the drive is open). */
+  /** A drive file's bytes, read with the drive's storage key (also before the drive is open): its account pays (D56). */
   const readFile = useCallback(
-    (meta: FileMeta, opts?: DownloadOpts) =>
-      storeRef.current ? storeRef.current.backend.download(meta, opts) : readV2(meta.rootHashes, opts),
-    []
+    (meta: FileMeta, opts?: DownloadOpts) => {
+      if (storeRef.current) return storeRef.current.backend.download(meta, opts)
+      if (!masterKeyHex) return Promise.reject(new Error('Open your drive to read its files.'))
+      return backendFor(hexToBytes(masterKeyHex)).download(meta, opts)
+    },
+    [masterKeyHex]
   )
 
   /** Download + decrypt a file into memory (preview, thumbnails, indexing).
@@ -1960,6 +1988,8 @@ export default function App() {
       const fileKey = await fileKeyFor(shareFor)
       if (!fileKey) throw new Error('cannot unwrap file key')
       const base = window.location.origin + window.location.pathname
+      // the file is private to the account: the link carries a grant to read it (D56)
+      const { grant, expiresAt } = await shareGrant(hexToBytes(masterKeyHex), shareFor.rootHashes, shareDays)
 
       // sharing to a wallet address is hidden since Storage v0.2.0 (D48):
       // a recipient's drive can't be found from their address any more
@@ -1967,15 +1997,16 @@ export default function App() {
         v: 1, n: shareFor.name, m: shareFor.mime, z: shareFor.size,
         r: shareFor.rootHashes, q: [],
         k: bytesToHex(fileKey),
+        g: grant, x: expiresAt,
       })
       setShareLink(link)
-      log(`Share link created for ${shareFor.name}.`)
+      log(`Share link created for ${shareFor.name}, open until ${new Date(expiresAt).toLocaleString()}.`)
     } catch (err) {
       setShareError((err as Error).message)
     } finally {
       setShareBusy(null)
     }
-  }, [shareFor, masterKeyHex, fileKeyFor, log])
+  }, [shareFor, masterKeyHex, fileKeyFor, log, shareDays])
 
   // ─── Drive ops (unchanged from M2) ───────────────────────────────────
 
@@ -4352,8 +4383,25 @@ export default function App() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>Share “{shareFor.name}”</h2>
             <p className="muted">
-              Anyone with the link can download and decrypt this one file. The key rides in the URL fragment and never touches a server.
+              Anyone with the link can download and decrypt this one file until the link ends. The key rides in the URL fragment and never touches a server.
+              Your 0G Storage account pays for each download.
             </p>
+            <label className="share-days">
+              <span>Link works for</span>
+              <select
+                value={shareDays}
+                onChange={(e) => {
+                  setShareDays(Number(e.target.value))
+                  setShareLink(null)
+                }}
+              >
+                {SHARE_DAYS.map((d) => (
+                  <option key={d} value={d}>
+                    {d === 1 ? '1 day' : `${d} days`}
+                  </option>
+                ))}
+              </select>
+            </label>
             {shareError && <p className="error-text"><Icon name="alert" />{shareError}</p>}
             {shareLink && (
               <div className="share-link-box">

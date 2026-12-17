@@ -3409,3 +3409,11 @@ tbody tr:hover {
   height: 16px;
   margin-top: 2px;
 }
+
+/* how long a share link works (D56) */
+.share-days {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}

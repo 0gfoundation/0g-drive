@@ -112,52 +112,29 @@ const TYPES = {
   // the key's standing (serve or stop), and the listing of its account's files
   Standing: [{ name: 'signedAt', type: 'uint64' }],
   List: [{ name: 'signedAt', type: 'uint64' }],
+  // a read grant: whoever holds it reads the file until expiresAt, billed to the signer's account (D56)
+  Read: [
+    { name: 'dataHash', type: 'bytes32' },
+    { name: 'signedAt', type: 'uint64' },
+    { name: 'expiresAt', type: 'uint64' },
+  ],
 }
+
+/** The longest a read grant may live, from its signing: 7 days (the layout's ceiling). */
+export const MAX_GRANT_SECS = 7 * 86400
 
 /** Statements are good for 15 minutes either side; sign again well before. */
 const RESIGN_AFTER_S = 10 * 60
 const MAX_TRIES = 6
 
 /**
- * The relayer serves downloads free but paced: at most 2 in flight per
- * client address (a third is refused 429) and 5 MiB/s. Every free read
- * from this page waits for one of these slots; small reads (a root's first
- * bytes, a listing) go before whole files, so a big download never holds
- * up opening the drive behind it for long.
+ * Who reads a file: a key of its account, or a share link's read grant (a
+ * signed Read statement, encoded as 0G's SDKs do: encodeGrant). Either way
+ * the file's account pays.
  */
-const FREE_IN_FLIGHT = 2
-/** a read of at most this many bytes goes before larger ones */
-const SMALL_READ = 1024 * 1024
+export type ReadAccess = { signer: StatementSigner } | { grant: string }
 
-class Slots {
-  private free: number
-  private waiting: { small: (() => void)[]; large: (() => void)[] } = { small: [], large: [] }
-
-  constructor(n: number) {
-    this.free = n
-  }
-
-  /** Resolves with a release once a slot is ours. */
-  async take(small: boolean): Promise<() => void> {
-    if (this.free > 0) this.free--
-    else await new Promise<void>((r) => this.waiting[small ? 'small' : 'large'].push(r))
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      const next = this.waiting.small.shift() ?? this.waiting.large.shift()
-      if (next) next()
-      else this.free++
-    }
-  }
-}
-
-const freeReads = new Slots(FREE_IN_FLIGHT)
-
-/** A free read refused for the address's reads in flight passes once one ends. */
-const freeTransient = (e: unknown) => (e instanceof RelayerError ? e.retry || e.status === 429 : e instanceof TypeError)
-
-/** A hot ticket: the URL a hot node serves the file at, billed to the signer. */
+/** A hot ticket: the URL a hot node serves the file at, billed to the file's account. */
 export interface HotTicket {
   url: string
   providerId: string
@@ -168,10 +145,9 @@ export interface HotTicket {
 }
 
 /**
- * A hot download that can't be made: the account's storage balance is under
- * the hot minimum (402), no hot node is free, or the nodes tried failed it.
- * The free path still serves the file. `pauseMs`: how long to leave hot
- * downloads alone before trying again.
+ * A read that can't be made now: the file's account can't pay for it (402,
+ * no funds, a budget, any stop), no hot node is free, or the nodes tried
+ * failed it. `pauseMs`: how long before trying again is worth it.
  */
 export class HotUnavailable extends Error {
   constructor(
@@ -183,7 +159,7 @@ export class HotUnavailable extends Error {
   }
 }
 
-/** hot nodes tried for one download before it is left to the free path */
+/** hot nodes tried for one read before it fails */
 const HOT_PROVIDERS = 3
 /** a hot node's headers, and then each piece of its stream, come within this: else the stream is cut (and resumed) */
 const HOT_IDLE_TIMEOUT_MS = 30_000
@@ -258,6 +234,16 @@ function base64(bytes: Uint8Array): string {
   let s = ''
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   return btoa(s)
+}
+
+const base64url = (bytes: Uint8Array) => base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
+/** 0x-less hex to bytes */
+function hexBytes(hex: string): Uint8Array {
+  const h = hex.replace(/^0x/i, '')
+  const out = new Uint8Array(h.length / 2)
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(h.slice(i * 2, i * 2 + 2), 16)
+  return out
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -371,6 +357,28 @@ export class RelayerClient {
     const sig = await signer.signTypedData(this.domain(), { [kind]: TYPES[kind] }, { ...value, signedAt })
     const v = parseInt(sig.slice(130), 16) % 27
     return { signedAt, headers: { 'X-0G-Signature': sig.slice(0, 130) + v.toString(16).padStart(2, '0'), 'X-0G-Signed-At': String(signedAt) } }
+  }
+
+  /**
+   * A read grant for one of the signer's account's files (a Read
+   * statement), encoded as 0G's SDKs encode it for a link's `grant`: type 1
+   * ‖ data hash ‖ signedAt ‖ expiresAt (u64, big-endian) ‖ signature (R ‖ S
+   * ‖ V, V in {0, 1}), as unpadded base64url, 152 characters.
+   */
+  async signReadGrant(signer: StatementSigner, dataHash: string, lifeSecs: number): Promise<{ grant: string; expiresAt: number }> {
+    if (!Number.isInteger(lifeSecs) || lifeSecs < 1 || lifeSecs > MAX_GRANT_SECS) throw new Error(`a read grant lives 1 second to 7 days, not ${lifeSecs} s`)
+    const signedAt = this.now()
+    const expiresAt = signedAt + lifeSecs
+    const sig = await signer.signTypedData(this.domain(), { Read: TYPES.Read }, { dataHash: '0x' + dataHash, signedAt, expiresAt })
+    const b = new Uint8Array(114)
+    const view = new DataView(b.buffer)
+    b[0] = 1
+    b.set(hexBytes(dataHash), 1)
+    view.setBigUint64(33, BigInt(signedAt))
+    view.setBigUint64(41, BigInt(expiresAt))
+    b.set(hexBytes(sig.slice(2, 130)), 49)
+    b[113] = parseInt(sig.slice(130), 16) % 27
+    return { grant: base64url(b), expiresAt: expiresAt * 1000 }
   }
 
   /** Store bytes for the signer's account. Resumes what an earlier, interrupted upload of the same bytes stored. */
@@ -496,84 +504,17 @@ export class RelayerClient {
   }
 
   /**
-   * Read a file by its data hash. A download cut midway resumes from the
-   * last byte received, held to the same content by If-Match. `size`, when
-   * the caller knows it (the drive's manifest does), also catches a body cut
-   * short by something between us and the relayer.
+   * A ticket to the file on a hot node (not one of `avoid`'s providers).
+   * Since Storage v0.4.0 every read is one (D56): a key of the file's
+   * account signs for it, or a share link's grant opens it, and the file's
+   * account pays for every byte the node serves on it.
    */
-  async download(
-    dataHash: string,
-    opts: { size?: number; onProgress?: (got: number, total: number) => void } = {}
-  ): Promise<{ blob: Blob; resumes: number }> {
-    const parts: Uint8Array[] = []
-    let got = 0
-    let total = opts.size ?? -1
-    let resumes = 0
-    const etag = `"${dataHash}"`
-    for (let attempt = 0; ; attempt++) {
-      const release = await freeReads.take(total >= 0 && total - got <= SMALL_READ)
-      try {
-        const res = await fetch(`${this.net.relayer}/v1/files/${dataHash}`, {
-          headers: got ? { Range: `bytes=${got}-`, 'If-Match': etag } : {},
-        })
-        this.noteDate(res)
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}))
-          throw new RelayerError(res.status, body, Number(res.headers.get('retry-after') ?? 0) * 1000)
-        }
-        if (total < 0) total = Number(res.headers.get('content-length'))
-        const reader = res.body!.getReader()
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          parts.push(value)
-          got += value.length
-          opts.onProgress?.(got, total)
-        }
-        if (got < total) throw new TypeError('download ended early')
-        return { blob: new Blob(parts as BlobPart[]), resumes }
-      } catch (e) {
-        if (!freeTransient(e) || attempt + 1 >= MAX_TRIES) throw e
-        if (got) resumes++
-        release()
-        await sleep(backoff(attempt, e instanceof RelayerError ? e.retryAfterMs : 0))
-      } finally {
-        release()
-      }
-    }
-  }
-
-  /** A file's first `n` bytes (fewer when it is shorter). */
-  async head(dataHash: string, n: number): Promise<Uint8Array> {
-    for (let attempt = 0; ; attempt++) {
-      const release = await freeReads.take(true)
-      try {
-        const res = await fetch(`${this.net.relayer}/v1/files/${dataHash}`, { headers: { Range: `bytes=0-${n - 1}` } })
-        this.noteDate(res)
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}))
-          throw new RelayerError(res.status, body, Number(res.headers.get('retry-after') ?? 0) * 1000)
-        }
-        return new Uint8Array(await res.arrayBuffer()).slice(0, n)
-      } catch (e) {
-        if (!freeTransient(e) || attempt + 1 >= MAX_TRIES) throw e
-        release()
-        await sleep(backoff(attempt, e instanceof RelayerError ? e.retryAfterMs : 0))
-      } finally {
-        release()
-      }
-    }
-  }
-
-  /**
-   * A ticket to the file on a hot node (not one of `avoid`'s providers),
-   * signed for: the signer pays for every byte the node serves on it.
-   */
-  async hotTicket(signer: StatementSigner, dataHash: string, avoid: string[] = []): Promise<HotTicket> {
+  async hotTicket(access: ReadAccess, dataHash: string, avoid: string[] = []): Promise<HotTicket> {
+    const body = JSON.stringify({ ...(avoid.length ? { avoid } : {}), ...('grant' in access ? { grant: access.grant } : {}) })
     const send = async () =>
       this.call<{ url: string; providerId: string | number; fileSize: number; chunkSize: number; expiresAt: number }>('POST', `/v1/hot/0x${dataHash}`, {
-        headers: { ...(await this.sign(signer, 'HotDownload', { dataHash: '0x' + dataHash })).headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify(avoid.length ? { avoid } : {}),
+        headers: { ...('signer' in access ? (await this.sign(access.signer, 'HotDownload', { dataHash: '0x' + dataHash })).headers : {}), 'Content-Type': 'application/json' },
+        body,
       })
     let t
     try {
@@ -588,9 +529,9 @@ export class RelayerClient {
         }
       })
     } catch (e) {
-      // the account can't pay for it (no funds, a budget, hot reads off) or doesn't know the key: read free for a while
-      if (e instanceof RelayerError && (e.status === 402 || e.reason === 'ACCOUNT'))
-        throw new HotUnavailable(`the account refused a hot read (${e.accountReason ?? e.reason})`, HOT_PAUSE_UNFUNDED_MS)
+      // the account can't pay for it (no funds, a budget, hot reads off) or doesn't know the key
+      if (e instanceof RelayerError && (e.status === 402 || e.reason === 'ACCOUNT' || e.reason === 'OWNER_CANNOT_PAY'))
+        throw new HotUnavailable(`the account refused the read (${e.accountReason ?? e.reason})`, HOT_PAUSE_UNFUNDED_MS)
       throw e
     }
     const url = new URL(t.url)
@@ -599,22 +540,23 @@ export class RelayerClient {
   }
 
   /**
-   * Read a file from a hot node, paid per byte from the signer's storage
-   * balance: a ticket, then the node's stream, resumed where it was cut
-   * (the same ETag as the relayer's). A node that fails before sending
+   * Read a file: a ticket, then the hot node's stream, resumed where it was
+   * cut (the same ETag as the relayer's). A node that fails before sending
    * anything is left for the next one in rank, up to HOT_PROVIDERS. The
    * whole is checked against its data hash, since a hot node is run by a
-   * third party. What can't be done this way throws HotUnavailable (the
-   * free path still serves the file), or a 404 as RelayerError.
+   * third party. A file the access can't read (not the account's, deleted,
+   * a grant for another file) is a RelayerError from the relayer; what no
+   * node could serve, HotUnavailable.
    */
-  async hotDownload(
-    signer: StatementSigner,
+  async download(
     dataHash: string,
-    opts: { onProgress?: (got: number, total: number) => void } = {}
-  ): Promise<{ blob: Blob; nodes: number }> {
+    access: ReadAccess,
+    opts: { size?: number; onProgress?: (got: number, total: number) => void } = {}
+  ): Promise<{ blob: Blob; nodes: number; resumes: number }> {
     const avoid: string[] = []
-    let ticket = await this.hotTicket(signer, dataHash)
-    const parts: Uint8Array[] = []
+    let ticket = await this.hotTicket(access, dataHash)
+    if (opts.size !== undefined && ticket.fileSize !== opts.size) throw new Error(`the file is ${ticket.fileSize} bytes, not ${opts.size}`)
+    let parts: Uint8Array[] = []
     let got = 0
     let cuts = 0
     for (;;) {
@@ -648,7 +590,12 @@ export class RelayerClient {
         }
         clearTimeout(timer)
         if (got < ticket.fileSize) throw new TypeError('hot download ended early')
-        break
+        const blob = new Blob(parts as BlobPart[])
+        if ((await hashBlob(blob, ticket.chunkSize)).dataHash === dataHash) return { blob, nodes: avoid.length + 1, resumes: cuts }
+        // not the file: another node, from the start
+        parts = []
+        got = 0
+        throw new Error('a hot node served bytes that are not the file')
       } catch (e) {
         clearTimeout(timer)
         if (refusal?.status === 404) throw refusal
@@ -660,22 +607,53 @@ export class RelayerClient {
           avoid.push(ticket.providerId)
           if (avoid.length >= HOT_PROVIDERS) throw new HotUnavailable(`hot nodes tried: ${avoid.length}, the last failing (${(e as Error).message})`, HOT_PAUSE_BUSY_MS)
         }
-        const next = await this.hotTicket(signer, dataHash, avoid)
+        const next = await this.hotTicket(access, dataHash, avoid)
         if (next.fileSize !== ticket.fileSize) throw new Error('hot tickets disagree on the file size')
         ticket = next
       }
     }
-    const blob = new Blob(parts as BlobPart[])
-    if ((await hashBlob(blob, ticket.chunkSize)).dataHash !== dataHash) throw new HotUnavailable('a hot node served bytes that are not the file', HOT_PAUSE_BUSY_MS)
-    return { blob, nodes: avoid.length + 1 }
+  }
+
+  /** tickets for first-bytes reads, by hash and reader: finding a root reads the same file's head twice */
+  private headTickets = new Map<string, Promise<HotTicket>>()
+
+  /**
+   * A file's first `n` bytes (fewer when it is shorter), from a hot node,
+   * unchecked: only a whole download can be checked against the data hash.
+   */
+  async head(dataHash: string, n: number, access: ReadAccess): Promise<Uint8Array> {
+    const k = `${dataHash}|${'signer' in access ? access.signer.address.toLowerCase() : access.grant}`
+    const avoid: string[] = []
+    for (let attempt = 0; ; attempt++) {
+      let pending = this.headTickets.get(k)
+      const held = await pending?.catch(() => undefined)
+      if (!held || held.expiresAt - this.now() * 1000 < 60_000 || avoid.includes(held.providerId)) {
+        pending = this.hotTicket(access, dataHash, avoid)
+        this.headTickets.set(k, pending)
+        pending.catch(() => this.headTickets.delete(k))
+      }
+      const ticket = await pending!
+      try {
+        const res = await fetch(ticket.url, { headers: { Range: `bytes=0-${n - 1}` } })
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}))
+          throw new RelayerError(res.status, body, Number(res.headers.get('retry-after') ?? 0) * 1000)
+        }
+        return new Uint8Array(await res.arrayBuffer()).slice(0, n)
+      } catch (e) {
+        if (e instanceof RelayerError && e.status === 404) throw e
+        avoid.push(ticket.providerId)
+        if (avoid.length >= HOT_PROVIDERS || attempt + 1 >= MAX_TRIES) throw e
+      }
+    }
   }
 
   /**
    * Have a hot node cache a file now (it fills the whole file on any read
-   * that misses), so a later hot read is fast: one byte, paid as one byte.
+   * that misses), so a later read is fast: one byte, paid as one byte.
    */
   async warm(signer: StatementSigner, dataHash: string): Promise<void> {
-    const { url } = await this.hotTicket(signer, dataHash)
+    const { url } = await this.hotTicket({ signer }, dataHash)
     const res = await fetch(url, { headers: { Range: 'bytes=0-0' } })
     await res.arrayBuffer().catch(() => undefined)
     if (!res.ok) throw new HotUnavailable(`hot node answered ${res.status}`, HOT_PAUSE_BUSY_MS)
