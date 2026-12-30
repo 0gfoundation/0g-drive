@@ -96,11 +96,14 @@ type Moved = [number, string][]
 
 const TYPES = {
   Upload: [
+    { name: 'owner', type: 'string' },
+    { name: 'label', type: 'bytes' },
     { name: 'dataHash', type: 'bytes32' },
     { name: 'fileSize', type: 'uint64' },
     { name: 'signedAt', type: 'uint64' },
   ],
   Delete: [
+    { name: 'label', type: 'bytes' },
     { name: 'dataHash', type: 'bytes32' },
     { name: 'signedAt', type: 'uint64' },
   ],
@@ -395,7 +398,7 @@ export class RelayerClient {
     let auth = { signedAt: 0, headers: {} as Record<string, string> }
     const fresh = async () => {
       if (this.now() - auth.signedAt > RESIGN_AFTER_S) {
-        auth = await this.sign(signer, 'Upload', { dataHash: '0x' + dataHash, fileSize: blob.size })
+        auth = await this.sign(signer, 'Upload', { owner: '', label: '0x', dataHash: '0x' + dataHash, fileSize: blob.size })
         result.signatures++
       }
       return auth.headers
@@ -705,7 +708,7 @@ export class RelayerClient {
   async delete(signer: StatementSigner, dataHash: string) {
     const send = async () =>
       this.call<{ fileId: string; deletedAt: number; deletedNow: boolean; erasing: boolean }>('DELETE', `/v1/files/${dataHash}`, {
-        headers: (await this.sign(signer, 'Delete', { dataHash: '0x' + dataHash })).headers,
+        headers: (await this.sign(signer, 'Delete', { label: '0x', dataHash: '0x' + dataHash })).headers,
       })
     return this.retrying(async () => {
       try {
