@@ -12,6 +12,7 @@
 // Plain <a> links: universal links open the app only from a real tap.
 
 import { useState } from 'react'
+import { useI18n } from './i18n'
 
 export interface WalletAppLink {
   name: string
@@ -42,15 +43,12 @@ export function isTouchDevice(): boolean {
 
 /** `alternative`: shown under WalletConnect's "Connect your wallet app", as the other way in. */
 export function OpenInWallet({ alternative = false }: { alternative?: boolean }) {
+  const { t, renderWithSlots } = useI18n()
   const [copied, setCopied] = useState(false)
   const url = window.location.href
   return (
     <div className="open-in-wallet">
-      <p className="hero-hint">
-        {alternative
-          ? 'Or open 0GDrive in your wallet app’s browser:'
-          : 'Phone browsers have no wallet built in. Open 0GDrive in your wallet app’s browser instead:'}
-      </p>
+      <p className="hero-hint">{alternative ? t('openInWallet.altHint') : t('openInWallet.mainHint')}</p>
       <div className="wallet-apps">
         {walletAppLinks(url).map((w) => (
           <a key={w.name} className="btn wallet-app" href={w.href} rel="noopener">
@@ -59,17 +57,19 @@ export function OpenInWallet({ alternative = false }: { alternative?: boolean })
         ))}
       </div>
       <p className="muted small-print">
-        Another wallet?{' '}
-        <button
-          className="link"
-          type="button"
-          onClick={() => {
-            void navigator.clipboard?.writeText(url).then(() => setCopied(true), () => undefined)
-          }}
-        >
-          {copied ? 'Link copied' : 'Copy this page’s link'}
-        </button>{' '}
-        and open it in its browser. The wallet app is a separate browser: your drive opens there as on a new device.
+        {renderWithSlots('openInWallet.otherFoot', {
+          action: (
+            <button
+              className="link"
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(url).then(() => setCopied(true), () => undefined)
+              }}
+            >
+              {copied ? t('share.linkCopied') : t('openInWallet.copyLink')}
+            </button>
+          ),
+        })}
       </p>
     </div>
   )

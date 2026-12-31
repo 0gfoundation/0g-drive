@@ -15,6 +15,7 @@ import { subscribePendingSearch } from './searchPending'
 import { closeOnBackdrop } from './backdrop'
 import { Icon } from './icons'
 
+import { t } from './i18n'
 export interface DriveGrouping {
   grouping: Grouping
   /** every file in the drive, by id, with the folder it's in */
@@ -231,20 +232,20 @@ function SuggestionsList({
   const [open, setOpen] = useState<Record<string, boolean>>({})
   if (!sug.list && !sug.error) return null
   return (
-    <div className="cat-suggest" role="region" aria-label="Suggested tags">
+    <div className="cat-suggest" role="region" aria-label={t("tags.suggested.title")}>
       <div className="cat-suggest-head">
-        <h3 className="cat-group-title">Suggested tags</h3>
-        <button className="btn small ghost" onClick={sug.close} aria-label="Close suggestions">
+        <h3 className="cat-group-title">{t("tags.suggested.title")}</h3>
+        <button className="btn small ghost" onClick={sug.close} aria-label={t("tags.suggested.close")}>
           <Icon name="close" />
         </button>
       </div>
       {sug.error ? (
         <p className="error-text">{sug.error}</p>
       ) : sug.list!.length === 0 ? (
-        <p className="muted">No new groups found: your files fit the tags you have. Groups need 3 or more files with text read.</p>
+        <p className="muted">{t("legacy.categories.no_new_groups_found_your_files_fit_t")}</p>
       ) : (
         <>
-          <p className="muted cat-suggest-note">Found in your files by the on-device AI. Names are a first guess: edit one, then keep it.</p>
+          <p className="muted cat-suggest-note">{t("legacy.categories.found_in_your_files_by_the_on_device")}</p>
           <ul className="cat-suggest-list">
             {sug.list!.map((s) => {
               const name = names[s.key] ?? s.name
@@ -258,16 +259,16 @@ function SuggestionsList({
                     value={name}
                     maxLength={40}
                     onChange={(e) => setNames((n) => ({ ...n, [s.key]: e.target.value }))}
-                    placeholder="Name this group"
-                    aria-label="Tag name"
+                    placeholder={t("legacy.categories.name_this_group")}
+                    aria-label={t("tags.suggested.nameLabel")}
                   />
                   <p className="cat-suggest-files muted">
-                    {metas.length} files: {shown.map((m) => m.name).join(', ')}
+                    {metas.length}  {t("legacy.categories.files")} {shown.map((m) => m.name).join(', ')}
                     {metas.length > shown.length && (
                       <>
                         {' '}
                         <button className="crumb" onClick={() => setOpen((o) => ({ ...o, [s.key]: true }))}>
-                          +{metas.length - shown.length} more
+                          +{metas.length - shown.length}  {t("legacy.categories.more")}
                         </button>
                       </>
                     )}
@@ -275,7 +276,7 @@ function SuggestionsList({
                   {problem && name.trim() !== '' && <p className="cat-suggest-problem muted">{problem}</p>}
                   <div className="cat-suggest-actions">
                     <button className="btn small ghost" onClick={() => sug.drop(s.key)}>
-                      Dismiss
+                      {t("common.dismiss")}
                     </button>
                     <button
                       className="btn small primary"
@@ -285,7 +286,7 @@ function SuggestionsList({
                         sug.kept(s.key)
                       }}
                     >
-                      Keep
+                      {t("tags.suggested.keep")}
                     </button>
                   </div>
                 </li>
@@ -366,7 +367,7 @@ export function CategoriesView({
 
   return (
     <section className="files categories">
-      <h2>Tags</h2>
+      <h2>{t("nav.tags")}</h2>
       {hint && <p className="cat-hint muted">{hint}</p>}
       {kinds.map(({ k, cats }) =>
         cats.length === 0 && !(k === 'own' && canEdit) ? null : (
@@ -379,14 +380,14 @@ export function CategoriesView({
               {k === 'own' && canEdit && (
                 <button className="chip chip-new" onClick={onNew}>
                   <Icon name="plus" />
-                  New tag
+                  {t("tags.newTag")}
                 </button>
               )}
               {k === 'own' && canEdit && suggest && (
                 <button className="chip chip-new" onClick={() => void suggest.run()} disabled={suggest.busy}>
                   <Icon name="sparkles" />
-                  {suggest.busy ? 'Looking…' : 'Suggest tags'}
-                  {!suggest.busy && suggest.fresh > 0 && <span className="chip-count chip-fresh">{suggest.fresh} new</span>}
+                  {suggest.busy ? t("common.looking") : t("tags.suggestTags")}
+                  {!suggest.busy && suggest.fresh > 0 && <span className="chip-count chip-fresh">{suggest.fresh}  {t("legacy.app.new")}</span>}
                 </button>
               )}
             </div>
@@ -405,18 +406,18 @@ export function CategoriesView({
               <div className="cat-own-actions">
                 <button className="btn small ghost" onClick={() => onRename(cat)}>
                   <Icon name="rename" />
-                  Rename
+                  {t("common.rename")}
                 </button>
                 <button className="btn small ghost danger" onClick={() => onDelete(cat)}>
                   <Icon name="trash" />
-                  Delete
+                  {t("common.delete")}
                 </button>
               </div>
             )}
           </div>
           {shown.length === 0 ? (
             <p className="empty">
-              No files yet. Select files in a folder, then <strong>Add tag</strong>.
+              {t("legacy.categories.no_files_yet_select_files_in_a_folde")} <strong>{t("common.addTag")}</strong>.
             </p>
           ) : (
             <ul className="results">
@@ -431,9 +432,9 @@ export function CategoriesView({
                     </button>
                     <div className="result-meta cat-meta muted">
                       <span className="cat-in">
-                        in{' '}
+                        {t("legacy.categories.in")}{' '}
                         <button className="crumb result-folder" onClick={() => onGoToFolder(folder)}>
-                          {folder === '' ? 'My drive' : folder}
+                          {folder === '' ? t("common.myDrive") : folder}
                         </button>
                       </span>
                       {(() => {
@@ -448,8 +449,8 @@ export function CategoriesView({
                       <button
                         className="btn small"
                         onClick={() => onTakeOut(meta, cat)}
-                        title={`Remove the ${cat.name} tag`}
-                        aria-label={`Remove the ${cat.name} tag`}
+                        title={t("legacy.categories.remove_the_p0_tag", { p0: cat.name })}
+                        aria-label={t("legacy.categories.remove_the_p0_tag", { p0: cat.name })}
                       >
                         <Icon name="minus" className="btn-ico" />
                       </button>
@@ -483,9 +484,9 @@ export function CategorizeDialog({
   const taken = [...own, ...TOPICS].some((c) => c.name.toLowerCase() === name.trim().toLowerCase())
   return (
     <div className="modal-backdrop" {...closeOnBackdrop(onClose)}>
-      <div className="modal categorize-modal" role="dialog" aria-label="Add tag" onClick={(e) => e.stopPropagation()}>
+      <div className="modal categorize-modal" role="dialog" aria-label={t("common.addTag")} onClick={(e) => e.stopPropagation()}>
         <h3>
-          Tag {count === 1 ? '1 file' : `${count} files`}
+          {t("legacy.categories.tag")} {count === 1 ? t("legacy.categories.1_file") : t("legacy.categories.p0_files", { p0: count })}
         </h3>
         <form
           className="cat-new-row"
@@ -496,17 +497,17 @@ export function CategorizeDialog({
         >
           <input
             className="key-input"
-            placeholder="New tag, e.g. Blockchain"
+            placeholder={t("legacy.categories.new_tag_e_g_blockchain")}
             value={name}
             maxLength={40}
             onChange={(e) => setName(e.target.value)}
-            aria-label="New tag name"
+            aria-label={t("legacy.categories.new_tag_name")}
           />
           <button className="btn primary" type="submit" disabled={!name.trim() || taken}>
-            Create &amp; add
+            {t("legacy.categories.create_amp_add")}
           </button>
         </form>
-        {taken && <p className="muted">There’s a tag with that name: pick it below.</p>}
+        {taken && <p className="muted">{t("legacy.categories.there_s_a_tag_with_that_name_pick_it")}</p>}
         {(['own', 'topic'] as const).map((k) => {
           const cats = k === 'own' ? own : TOPICS
           return cats.length === 0 ? null : (
@@ -525,7 +526,7 @@ export function CategorizeDialog({
         })}
         <div className="modal-actions">
           <button className="btn ghost" type="button" onClick={onClose}>
-            Cancel
+            {t("common.cancel")}
           </button>
         </div>
       </div>

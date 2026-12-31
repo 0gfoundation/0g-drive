@@ -102,6 +102,7 @@ import { addOwn, pin, removeOwn, renameOwn, sectionsOf, TOPICS, type Category } 
 import { openPendingSearch, pendingSearch } from './searchPending'
 import { describeModelStatus, entryForRename, getModelStatus, modelErrorReason, indexFile, isPhone, isPhoto, modelEta, modelsLoading, smartSearchEnabled, subscribeModelStatus } from './ai/client'
 
+import { t } from './i18n'
 const NETWORK = getNetworkConfig('testnet', 'turbo')
 preconnect(NETWORK)
 
@@ -396,34 +397,33 @@ function Welcome({ onConnect, busy, error }: { onConnect: () => void; busy: 'rec
   return (
     <section className="hero welcome" aria-labelledby="welcome-title">
       <HeroIcon />
-      <h1 id="welcome-title">Your files, for your eyes only.</h1>
+      <h1 id="welcome-title">{t("start.welcome.title")}</h1>
       <p className="welcome-sub">
-        Encrypted on your device before upload. Only you, and the people you share with, can open
-        them. Not 0G, not the storage nodes.
+        {t("legacy.app.encrypted_on_your_device_before_uplo")}
       </p>
       {hasWallet() ? (
         <button className="btn primary welcome-cta" onClick={onConnect} disabled={busy !== null}>
           {busy === 'reconnecting'
-            ? 'Reconnecting…'
+            ? t("start.welcome.reconnecting")
             : busy === 'connecting'
-              ? 'Connecting…'
-              : hasExtension() ? 'Get started' : isTouchDevice() ? 'Connect your wallet app' : 'Get started with a phone wallet'}
+              ? t("start.welcome.connecting")
+              : hasExtension() ? t("start.welcome.getStarted") : isTouchDevice() ? t("wc.connectAppTitle") : t("legacy.app.get_started_with_a_phone_wallet")}
         </button>
       ) : (
-        !isTouchDevice() && <p className="hero-hint">Install a wallet extension such as MetaMask or Rabby to start.</p>
+        !isTouchDevice() && <p className="hero-hint">{t("legacy.app.install_a_wallet_extension_such_as_m")}</p>
       )}
       {error && <p className="error-text welcome-error" role="alert"><Icon name="alert" />{error}</p>}
       {offerStartOver && (
         <p className="welcome-start-over">
-          {slow && !error ? 'Taking too long? ' : ''}
+          {slow && !error ? t("legacy.app.taking_too_long") : ''}
           <button className="btn small" onClick={startOver} disabled={resetting}>
-            {resetting ? 'Starting over…' : 'Start a new connection'}
+            {resetting ? t("start.welcome.startingOver") : t("start.welcome.startNewConnection")}
           </button>
         </p>
       )}
       {/* a phone browser: WalletConnect (above) or the wallet app's own browser */}
       {!hasExtension() && isTouchDevice() && <OpenInWallet alternative={hasWallet()} />}
-      <p className="hero-hint">Connect to open your drive, or create one in a click.</p>
+      <p className="hero-hint">{t("legacy.app.connect_to_open_your_drive_or_create")}</p>
     </section>
   )
 }
@@ -443,7 +443,7 @@ function SelectAllBox({ total, selected, onChange }: { total: number; selected: 
       }}
       checked={total > 0 && selected === total}
       onChange={onChange}
-      aria-label="select all"
+      aria-label={t("legacy.app.select_all")}
     />
   )
 }
@@ -521,7 +521,7 @@ function TreeRow({
         <button
           className={`tree-caret${last.children.length === 0 ? ' spacer' : ''}`}
           onClick={() => last.children.length > 0 && onToggle(last.path)}
-          aria-label={isOpen ? 'collapse' : 'expand'}
+          aria-label={isOpen ? t("legacy.app.collapse") : t("legacy.app.expand")}
         >
           {last.children.length > 0 && <Icon name="chevron" className={`ico tree-chevron${isOpen ? ' open' : ''}`} />}
         </button>
@@ -542,7 +542,7 @@ function TreeRow({
                       {i > 0 && <span className="tree-sep" aria-hidden="true">/</span>}
                       <button className="tree-more" onClick={() => onUnfold(chain.slice(0, -1).map((c) => c.path))}
                         title={chain.filter((_, j) => !shown.has(j)).map((c) => c.name).join(' / ')}
-                        aria-label={`Show all ${chain.length} folders`}>
+                        aria-label={t("legacy.app.show_all_p0_folders", { p0: chain.length })}>
                         …
                       </button>
                     </Fragment>
@@ -563,15 +563,15 @@ function TreeRow({
         )}
         <span className="tree-acts">
           <button className="tree-act tree-rename" disabled={disabled} onClick={() => onRename(target.path)}
-            title={`Rename ${target.name}`} aria-label="Rename folder">
+            title={t("legacy.app.rename_p0", { p0: target.name })} aria-label={t("modals.rename.folderTitle")}>
             <Icon name="rename" />
           </button>
           <button className="tree-act tree-move" disabled={disabled} onClick={() => onMove(target.path)}
-            title={`Move ${target.name}`} aria-label="Move folder">
+            title={t("legacy.app.move_p0", { p0: target.name })} aria-label={t("legacy.app.move_folder")}>
             <Icon name="move" />
           </button>
           <button className="tree-act tree-remove" disabled={disabled} onClick={() => onRemove(target.path)}
-            title={`Move ${target.name} (and contents) to trash`} aria-label="Trash folder">
+            title={t("legacy.app.move_p0_and_contents_to_trash", { p0: target.name })} aria-label={t("legacy.app.trash_folder")}>
             <Icon name="trash" />
           </button>
         </span>
@@ -667,31 +667,30 @@ function ShareView({
       <header className="header">
         <div className="brand">
           <Logo className="logo-mark" />
-          <span className="brand-name">Drive</span>
-          <span className="network-badge">shared file</span>
+          <span className="brand-name">{t("brand.drive")}</span>
+          <span className="network-badge">{t("legacy.app.shared_file")}</span>
         </div>
         <button className="btn small" onClick={onExit}>
-          Open my drive →
+          {t("legacy.app.open_my_drive")}
         </button>
       </header>
       <main className="main">
         <section className="share-card">
           <h2><Icon name="file" /> {p.n}</h2>
           <p className="muted">
-            {fmtSize(p.z)} · {p.m} · shared via {mode === 'link' ? 'secret link' : 'encrypted link'}
+            {fmtSize(p.z)} · {p.m}  {t("legacy.app.shared_via")} {mode === 'link' ? t("legacy.app.secret_link") : t("legacy.app.encrypted_link")}
             {p.x ? <> · {p.x < Date.now() ? 'ended' : 'opens until'} {new Date(p.x).toLocaleString()}</> : null}
           </p>
           {viaWallet && (
             <p className="muted">
-              Shared with {shortHash(p.to)}. Your wallet signs a 0GDrive message to unlock it
-              (no transaction, nothing sent on-chain) — not needed again on this device.
+              {t("legacy.app.shared_with")} {shortHash(p.to)}{t("legacy.app.your_wallet_signs_a_0gdrive_message_")}
             </p>
           )}
           {mode === 'encrypted' && !viaWallet && (
             <div className="key-import-row">
               <input
                 className="key-input"
-                placeholder="recipient private key (0x…) to decrypt"
+                placeholder={t("legacy.app.recipient_private_key_0x_to_decrypt")}
                 value={keyInput}
                 onChange={(e) => setKeyInput(e.target.value)}
               />
@@ -703,7 +702,7 @@ function ShareView({
               className="btn primary"
               onClick={() => void saveFile(ready).then((saved) => saved === 'shared' && log(`shared file "${p.n}" downloaded.`))}
             >
-              <Icon name="download" /> Save {p.n}
+              <Icon name="download" />  {t("common.save")} {p.n}
             </button>
           ) : (
             <button
@@ -711,16 +710,16 @@ function ShareView({
               disabled={busy !== null || (mode === 'encrypted' && !viaWallet && !/^0x[0-9a-fA-F]{64}$/.test(keyInput.trim()))}
               onClick={() => void save()}
             >
-              {busy ?? (viaWallet ? 'Unlock with wallet & download' : 'Download file')}
+              {busy ?? (viaWallet ? t("share.visitor.unlockAndDownload") : t("share.visitor.downloadFile"))}
             </button>
           )}
           <p className="muted">
-            Files are fetched from 0G Storage and decrypted in your browser.
-            {mode === 'encrypted' && ' This share is key-wrapped — only the recipient can decrypt.'}
+            {t("legacy.app.files_are_fetched_from_0g_storage_an")}
+            {mode === 'encrypted' && t("legacy.app.this_share_is_key_wrapped_only_the_r")}
           </p>
         </section>
       </main>
-      <footer className="footer">0GDrive · {NETWORK.chainName}</footer>
+      <footer className="footer">{t("legacy.app.0gdrive")} {NETWORK.chainName}</footer>
     </div>
   )
 }
@@ -2669,39 +2668,39 @@ export default function App() {
   const fileActions = (f: FileMeta) =>
     view === 'trash' ? (
       <>
-        <button className="btn small" disabled={busyText !== null} onClick={() => restoreFile(f)} title="Restore" aria-label="Restore">
+        <button className="btn small" disabled={busyText !== null} onClick={() => restoreFile(f)} title={t("common.restore")} aria-label={t("common.restore")}>
           <ActionLabel icon="restore" />
         </button>
-        <button className="btn small danger" disabled={busyText !== null} onClick={() => trashFile(f)} title="Delete forever" aria-label="Delete forever">
+        <button className="btn small danger" disabled={busyText !== null} onClick={() => trashFile(f)} title={t("common.deleteForever")} aria-label={t("common.deleteForever")}>
           <ActionLabel icon="close" />
         </button>
       </>
     ) : (
       <>
-        <button className="btn small" disabled={busyText !== null} onClick={() => download(f)} title="Download" aria-label="Download">
+        <button className="btn small" disabled={busyText !== null} onClick={() => download(f)} title={t("common.download")} aria-label={t("common.download")}>
           <ActionLabel icon="download" />
         </button>
         <button
           className="btn small"
           disabled={busyText !== null || !f.wrappedKey}
-          title={f.wrappedKey ? 'Share this file' : 'Legacy file — re-upload to enable sharing'}
+          title={f.wrappedKey ? t("legacy.app.share_this_file") : t("legacy.app.legacy_file_re_upload_to_enable_shar")}
           onClick={() => openShare(f)}
-          aria-label="Share"
+          aria-label={t("common.share")}
         >
           <ActionLabel icon="share" />
         </button>
         {!readOnly && (
-          <button className="btn small" disabled={busyText !== null} title="Move to…" aria-label="Move to…"
+          <button className="btn small" disabled={busyText !== null} title={t("common.moveTo")} aria-label={t("common.moveTo")}
             onClick={() => openMove({ kind: 'files', ids: [f.id], from: currentPath, label: f.name })}>
             <ActionLabel icon="move" />
           </button>
         )}
         {!readOnly && (
-          <button className="btn small" disabled={busyText !== null} onClick={() => openRename(f)} title="Rename" aria-label="Rename">
+          <button className="btn small" disabled={busyText !== null} onClick={() => openRename(f)} title={t("common.rename")} aria-label={t("common.rename")}>
             <ActionLabel icon="rename" />
           </button>
         )}
-        <button className="btn small danger" disabled={busyText !== null} onClick={() => trashFile(f)} title="Move to trash" aria-label="Move to trash">
+        <button className="btn small danger" disabled={busyText !== null} onClick={() => trashFile(f)} title={t("common.moveToTrash")} aria-label={t("common.moveToTrash")}>
           <ActionLabel icon="trash" />
         </button>
       </>
@@ -2726,13 +2725,13 @@ export default function App() {
   }
   const folderActions = (path: string) => (
     <>
-      <button className="btn small" disabled={busy !== null || readOnly} onClick={() => openFolderRename(path)} title="Rename folder" aria-label="Rename folder">
+      <button className="btn small" disabled={busy !== null || readOnly} onClick={() => openFolderRename(path)} title={t("modals.rename.folderTitle")} aria-label={t("modals.rename.folderTitle")}>
         <ActionLabel icon="rename" />
       </button>
-      <button className="btn small" disabled={busy !== null || readOnly} onClick={() => openMove({ kind: 'folder', path })} title="Move folder" aria-label="Move folder">
+      <button className="btn small" disabled={busy !== null || readOnly} onClick={() => openMove({ kind: 'folder', path })} title={t("legacy.app.move_folder")} aria-label={t("legacy.app.move_folder")}>
         <ActionLabel icon="move" />
       </button>
-      <button className="btn small danger" disabled={busy !== null} onClick={() => void removeFolder(path)} title="Move folder (and contents) to trash" aria-label="Trash folder">
+      <button className="btn small danger" disabled={busy !== null} onClick={() => void removeFolder(path)} title={t("legacy.app.move_folder_and_contents_to_trash")} aria-label={t("legacy.app.trash_folder")}>
         <ActionLabel icon="trash" />
       </button>
     </>
@@ -2740,7 +2739,7 @@ export default function App() {
   const openFolder = (path: string) => setCurrentPath(path)
   const folderBlock =
     shownFolders.length === 0 ? null : layout === 'grid' ? (
-      <div className="folder-grid" aria-label="Folders">
+      <div className="folder-grid" aria-label={t("files.folders")}>
         {shownFolders.map((p) => (
           <div key={p} className="folder-tile">
             <button className="folder-open" onClick={() => openFolder(p)} title={p}>
@@ -2755,7 +2754,7 @@ export default function App() {
         ))}
       </div>
     ) : (
-      <div className="folder-list" aria-label="Folders">
+      <div className="folder-list" aria-label={t("files.folders")}>
         {shownFolders.map((p) => (
           <div key={p} className="folder-row">
             <button className="folder-open" onClick={() => openFolder(p)} title={p}>
@@ -2780,7 +2779,7 @@ export default function App() {
         <button
           className="tile-media"
           onClick={() => (previewable ? setPreviewFor(f) : toggleSelected(f.id))}
-          title={previewable ? `Preview ${f.name}` : f.name}
+          title={previewable ? t("legacy.app.preview_p0", { p0: f.name }) : f.name}
         >
           <FileThumb
             meta={f}
@@ -2796,7 +2795,7 @@ export default function App() {
           className="tile-check"
           checked={selected}
           onChange={() => toggleSelected(f.id)}
-          aria-label={`select ${f.name}`}
+          aria-label={t("legacy.app.select_p0", { p0: f.name })}
         />
         <div className="tile-info">
           <span className="tile-name" title={f.name}>{f.name}</span>
@@ -2816,14 +2815,14 @@ export default function App() {
           type="checkbox"
           checked={selectedIds.includes(f.id)}
           onChange={() => toggleSelected(f.id)}
-          aria-label={`select ${f.name}`}
+          aria-label={t("legacy.app.select_p0", { p0: f.name })}
         />
       </td>
       <td className="fname">
         <FileThumb meta={f} load={loadBytes} fallback={<FileIcon meta={f} />} />
         <span className="fname-text">
           {canPreview(f) ? (
-            <button className="fname-btn" onClick={() => setPreviewFor(f)} title="Preview">
+            <button className="fname-btn" onClick={() => setPreviewFor(f)} title={t("legacy.app.preview")}>
               {f.name}
             </button>
           ) : (
@@ -2863,32 +2862,32 @@ export default function App() {
             <button
               className="nav-toggle"
               onClick={() => setNavOpen((o) => !o)}
-              aria-label="Folders and settings"
+              aria-label={t("legacy.app.folders_and_settings")}
               aria-expanded={navOpen}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
             </button>
           )}
           <Logo className="logo-mark" />
-          <span className="brand-name">Drive</span>
+          <span className="brand-name">{t("brand.drive")}</span>
           <span className="network-badge">
-            {NETWORK.chainName} · Storage V2
+            {NETWORK.chainName}  {t("legacy.app.storage_v2")}
           </span>
         </div>
         <div className="header-right">
           {readOnly && (
             <>
-              <span className="network-badge ro-badge" title="Opened with the recovery password — no wallet connected">
-                read-only
+              <span className="network-badge ro-badge" title={t("legacy.app.opened_with_the_recovery_password_no")}>
+                {t("legacy.app.read_only")}
               </span>
-              <button className="btn small" onClick={() => window.location.reload()} title="Close this drive (its key is not kept on this device)">
-                Exit
+              <button className="btn small" onClick={() => window.location.reload()} title={t("legacy.app.close_this_drive_its_key_is_not_kept")}>
+                {t("legacy.app.exit")}
               </button>
             </>
           )}
           {wallet && !readOnly && (
             <span className="balance" title={`${wallet.balance} 0G`}>
-              <span className="balance-label">Balance: </span>
+              <span className="balance-label">{t("legacy.app.balance")} </span>
               {Number(wallet.balance).toFixed(4)} 0G
             </span>
           )}
@@ -2904,8 +2903,8 @@ export default function App() {
                     setTimeout(() => setAddressCopied(false), 1500)
                   })
                 }}
-                title={addressCopied ? 'Copied' : 'Copy address'}
-                aria-label={addressCopied ? 'Address copied' : 'Copy wallet address'}
+                title={addressCopied ? t("common.copied") : t("legacy.app.copy_address")}
+                aria-label={addressCopied ? t("legacy.app.address_copied") : t("header.copyWalletAddress")}
               >
                 {addressCopied ? (
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
@@ -2920,8 +2919,8 @@ export default function App() {
                 <button
                   className="copy-btn wallet-menu-btn"
                   onClick={() => setWalletMenu((o) => !o)}
-                  title="Switch wallet or disconnect"
-                  aria-label="Wallet menu"
+                  title={t("legacy.app.switch_wallet_or_disconnect")}
+                  aria-label={t("legacy.app.wallet_menu")}
                   aria-haspopup="menu"
                   aria-expanded={walletMenu}
                 >
@@ -2932,30 +2931,30 @@ export default function App() {
             {walletMenu && (
               <div className="wallet-menu" role="menu">
                 {/* phones: the header has no room for these (style.css) */}
-                <div className="wallet-menu-balance">Wallet balance: {Number(wallet.balance).toFixed(4)} 0G</div>
+                <div className="wallet-menu-balance">{t("legacy.app.wallet_balance")} {Number(wallet.balance).toFixed(4)} 0G</div>
                 <button role="menuitem" className="wallet-menu-theme" onClick={() => { toggleTheme(); setWalletMenu(false) }}>
                   <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
-                  {theme === 'dark' ? 'Light theme' : 'Dark theme'}
+                  {theme === 'dark' ? t("header.lightTheme") : t("header.darkTheme")}
                 </button>
                 <button role="menuitem" onClick={() => void switchAccount()}>
-                  Switch wallet or account
+                  {t("header.switchWalletOrAccount")}
                 </button>
                 <button role="menuitem" className="danger" onClick={disconnect}>
-                  Disconnect
+                  {t("common.disconnect")}
                 </button>
               </div>
             )}
             </span>
           ) : (
             <button className="btn primary" onClick={connect} disabled={reconnecting} data-guide="connect">
-              {reconnecting ? 'Connecting…' : 'Connect wallet'}
+              {reconnecting ? t("start.welcome.connecting") : t("standing.connectWallet")}
             </button>
           )}
           <button
             className={`btn small ghost icon-only theme-switch${wallet && !readOnly ? ' in-menu-on-phones' : ''}`}
             onClick={toggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+            aria-label={theme === 'dark' ? t("header.switchToLight") : t("header.switchToDark")}
+            title={theme === 'dark' ? t("header.lightTheme") : t("header.darkTheme")}
           >
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
           </button>
@@ -2964,8 +2963,8 @@ export default function App() {
 
       {!hasExtension() && !isTouchDevice() && (
         <div className="banner warn">
-          No Ethereum wallet detected. Install a wallet extension such as <strong>MetaMask</strong> or{' '}
-          <strong>Rabby</strong> to use 0GDrive{hasWallet() ? ', or connect the wallet app on your phone with WalletConnect' : ''}.
+          {t("legacy.app.no_ethereum_wallet_detected_install_")} <strong>{t("legacy.app.metamask")}</strong>  {t("legacy.app.or")}{' '}
+          <strong>{t("legacy.app.rabby")}</strong>  {t("legacy.app.to_use_0gdrive")}{hasWallet() ? t("legacy.app.or_connect_the_wallet_app_on_your_ph") : ''}.
         </div>
       )}
 
@@ -2973,23 +2972,21 @@ export default function App() {
         <div className="banner key lost-wallet">
           {!lostOpen ? (
             <div>
-              Lost access to your wallet?{' '}
+              {t("start.welcome.lostAccess")}{' '}
               <button className="link" onClick={() => setLostOpen(true)}>
-                Open your drive with its recovery password
+                {t("legacy.app.open_your_drive_with_its_recovery_pa")}
               </button>
             </div>
           ) : (
             <div>
-              <strong>Open a drive with its recovery password.</strong> Read-only: browse,
-              preview and download your files, and delete them to stop paying for them. No
-              wallet needed, nothing sent on-chain.
+              <strong>{t("legacy.app.open_a_drive_with_its_recovery_passw")}</strong>  {t("legacy.app.read_only_browse_preview_and_downloa")}
               {!storageSignIn ? (
                 <>
-                  <p className="muted">First sign in to 0G Storage with the email your drive was set up with.</p>
+                  <p className="muted">{t("legacy.app.first_sign_in_to_0g_storage_with_the")}</p>
                   <StorageSignInForm onSignedIn={(s) => setStorageSignIn(s)} />
                   <div className="banner-actions">
                     <button className="btn" type="button" onClick={() => { setLostOpen(false); setLostError(null) }}>
-                      Cancel
+                      {t("common.cancel")}
                     </button>
                   </div>
                 </>
@@ -3003,7 +3000,7 @@ export default function App() {
               >
                 <input
                   className="key-input"
-                  placeholder="drive's wallet address 0x…"
+                  placeholder={t("legacy.app.drive_s_wallet_address_0x")}
                   value={lostAddress}
                   onChange={(e) => setLostAddress(e.target.value)}
                   autoComplete="off"
@@ -3011,27 +3008,26 @@ export default function App() {
                 <input
                   className="key-input"
                   type="password"
-                  placeholder="recovery password"
+                  placeholder={t("legacy.app.recovery_password")}
                   value={lostPassword}
                   onChange={(e) => setLostPassword(e.target.value)}
                   autoComplete="current-password"
                 />
                 <button className="btn primary" type="submit" disabled={lostBusy !== null || !lostAddress.trim() || !lostPassword}>
-                  {lostBusy ?? 'Open drive'}
+                  {lostBusy ?? t("start.lost.openDrive")}
                 </button>
                 <button className="btn" type="button" onClick={() => { setLostOpen(false); setLostError(null) }}>
-                  Cancel
+                  {t("common.cancel")}
                 </button>
               </form>
               )}
               {storageSignIn && (
                 <p className="muted lost-empty">
-                  No password, or nothing worth keeping? Your account keeps paying for the files until
-                  they’re deleted.{' '}
+                  {t("legacy.app.no_password_or_nothing_worth_keeping")}{' '}
                   <button className="link" disabled={lostBusy !== null} onClick={() => void emptyAccount({ signIn: storageSignIn })}>
-                    Delete everything in this account
+                    {t("legacy.app.delete_everything_in_this_account")}
                   </button>{' '}
-                  (no wallet or password needed).
+                  {t("legacy.app.no_wallet_or_password_needed")}
                   {lostBusy && <span className="lost-step" role="status"> {lostBusy}</span>}
                 </p>
               )}
@@ -3044,14 +3040,11 @@ export default function App() {
 
       {readOnly && (
         <div className="banner">
-          <strong>Read-only.</strong> This drive was opened with its recovery password: you can
-          browse, preview, download and share files, and delete them (to trash, then forever) so
-          your account stops paying for them. Uploading or changing anything else needs the
-          drive’s wallet. Export the key file from the sidebar to keep a copy of the drive key.
+          <strong>{t("legacy.app.read_only_2")}</strong>  {t("legacy.app.this_drive_was_opened_with_its_recov")}
           {masterKeyHex && (
             <div className="banner-actions">
               <button className="btn danger" disabled={busy !== null} onClick={() => void emptyAccount({ masterKey: hexToBytes(masterKeyHex) })}>
-                Delete everything…
+                {t("settings.account.deleteEverythingAction")}
               </button>
             </div>
           )}
@@ -3062,50 +3055,44 @@ export default function App() {
         <div className="banner key">
           {hasBackup === null && backupCheckError ? (
             <div>
-              <strong>Couldn't check for an existing drive.</strong> 0G Storage didn’t
-              answer ({backupCheckError}). Retry before creating a new drive —
-              a new drive would not open an existing one.
+              <strong>{t("legacy.app.couldn_t_check_for_an_existing_drive")}</strong>  {t("legacy.app.0g_storage_didn_t_answer")}{backupCheckError}{t("legacy.app.retry_before_creating_a_new_drive_a_")}
               <div className="banner-actions">
                 <button className="btn primary" onClick={() => wallet && void checkBackup(wallet.address)}>
-                  Retry
+                  {t("legacy.app.retry")}
                 </button>
               </div>
             </div>
           ) : otherWallet ? (
             <div>
-              <strong>This email’s 0G Storage account has another wallet’s drive</strong> (
-              {shortHash(otherWallet)}). Connect that wallet to open it, or sign in with another
-              email to make a drive for this wallet.
+              <strong>{t("legacy.app.this_email_s_0g_storage_account_has_")}</strong> (
+              {shortHash(otherWallet)}{t("legacy.app.connect_that_wallet_to_open_it_or_si")}
               <StorageSignInForm onSignedIn={onStorageSignIn} />
             </div>
           ) : needSignIn ? (
             <div>
-              <strong>Sign in to 0G Storage.</strong> Your drive’s files are kept by your account
-              at 0G, which pays for the space they take. Enter your email: we’ll find your drive, or
-              set up a new one.
+              <strong>{t("legacy.app.sign_in_to_0g_storage")}</strong>  {t("legacy.app.your_drive_s_files_are_kept_by_your_")}
               <StorageSignInForm onSignedIn={onStorageSignIn} />
               {restoreError && <p className="error-text"><Icon name="alert" />{restoreError}</p>}
               <details>
-                <summary className="muted">advanced: import a key file</summary>
+                <summary className="muted">{t("legacy.app.advanced_import_a_key_file")}</summary>
                 <div className="banner-actions">
                   <input
                     className="key-input"
-                    placeholder="paste 0x… backup key"
+                    placeholder={t("legacy.app.paste_0x_backup_key")}
                     value={keyImport}
                     onChange={(e) => setKeyImport(e.target.value)}
                   />
-                  <button className="btn" onClick={importKey}>Import</button>
+                  <button className="btn" onClick={importKey}>{t("legacy.app.import")}</button>
                 </div>
               </details>
             </div>
           ) : hasBackup === null ? (
             <div>
-              <strong>Looking for your drive…</strong>
+              <strong>{t("auth.lookingForDrive")}</strong>
             </div>
           ) : hasBackup && card && !card.wrappedUnderSignature ? (
             <div>
-              <strong>This wallet has a drive on 0G, locked with a recovery password.</strong> Enter
-              it to open the drive on this device, or import its key file.
+              <strong>{t("legacy.app.this_wallet_has_a_drive_on_0g_locked")}</strong>  {t("legacy.app.enter_it_to_open_the_drive_on_this_d")}
               <form
                 className="banner-actions"
                 onSubmit={(e) => {
@@ -3115,86 +3102,82 @@ export default function App() {
               >
                 <input
                   className="key-input"
-                  placeholder="recovery password"
+                  placeholder={t("legacy.app.recovery_password")}
                   type="password"
                   value={restorePassword}
                   onChange={(e) => setRestorePassword(e.target.value)}
                   autoComplete="current-password"
                 />
                 <button className="btn primary" type="submit" disabled={restoreBusy !== null || !restorePassword.trim()}>
-                  {restoreBusy ?? 'Restore my drive'}
+                  {restoreBusy ?? t("legacy.app.restore_my_drive")}
                 </button>
               </form>
               {restoreError && <p className="error-text"><Icon name="alert" />{restoreError}</p>}
               <details>
-                <summary className="muted">advanced: import a key file</summary>
+                <summary className="muted">{t("legacy.app.advanced_import_a_key_file")}</summary>
                 <div className="banner-actions">
                   <input
                     className="key-input"
-                    placeholder="paste 0x… backup key"
+                    placeholder={t("legacy.app.paste_0x_backup_key")}
                     value={keyImport}
                     onChange={(e) => setKeyImport(e.target.value)}
                   />
-                  <button className="btn" onClick={importKey}>Import</button>
+                  <button className="btn" onClick={importKey}>{t("legacy.app.import")}</button>
                 </div>
               </details>
             </div>
           ) : hasBackup ? (
             <div>
-              <strong>This wallet has a drive on 0G.</strong> Restore it on this device with one
-              wallet signature — no files, no passwords needed.
+              <strong>{t("legacy.app.this_wallet_has_a_drive_on_0g")}</strong>  {t("legacy.app.restore_it_on_this_device_with_one_w")}
               <div className="banner-actions">
                 <button className="btn primary" disabled={restoreBusy !== null} onClick={restoreBySignature}>
-                  {restoreBusy ?? 'Restore my drive'}
+                  {restoreBusy ?? t("legacy.app.restore_my_drive")}
                 </button>
                 <button
                   className="btn"
                   onClick={() => setShowPasswordRestore(!showPasswordRestore)}
                 >
-                  Use password instead
+                  {t("start.openDrive.usePassword")}
                 </button>
               </div>
               {showPasswordRestore && (
                 <div className="banner-actions">
                   <input
                     className="key-input"
-                    placeholder="recovery password"
+                    placeholder={t("legacy.app.recovery_password")}
                     type="password"
                     value={restorePassword}
                     onChange={(e) => setRestorePassword(e.target.value)}
                   />
                   <button className="btn" disabled={restoreBusy !== null || !restorePassword.trim()} onClick={restoreByPassword}>
-                    Restore
+                    {t("common.restore")}
                   </button>
                 </div>
               )}
               {restoreError && <p className="error-text"><Icon name="alert" />{restoreError}</p>}
               <details>
-                <summary className="muted">advanced: import a key file</summary>
+                <summary className="muted">{t("legacy.app.advanced_import_a_key_file")}</summary>
                 <div className="banner-actions">
                   <input
                     className="key-input"
-                    placeholder="paste 0x… backup key"
+                    placeholder={t("legacy.app.paste_0x_backup_key")}
                     value={keyImport}
                     onChange={(e) => setKeyImport(e.target.value)}
                   />
-                  <button className="btn" onClick={importKey}>Import</button>
+                  <button className="btn" onClick={importKey}>{t("legacy.app.import")}</button>
                 </div>
               </details>
             </div>
           ) : (
             <div>
-              <strong>{masterKeyHex ? 'Finish creating your drive.' : 'Create your drive.'}</strong> A key is
-              generated in this browser; files are encrypted with it before ever leaving your device.
-              Setup asks your wallet for 3 signatures (recovery and sharing, then linking your wallet to
-              your drive). Your files are kept by your 0G Storage account
-              {storageSignIn ? <> ({storageSignIn.email})</> : null}, which pays for the space they take.
+              <strong>{masterKeyHex ? t("legacy.app.finish_creating_your_drive") : t("legacy.app.create_your_drive")}</strong>  {t("legacy.app.a_key_is_generated_in_this_browser_f")}
+              {storageSignIn ? <> ({storageSignIn.email})</> : null}{t("legacy.app.which_pays_for_the_space_they_take")}
               {setupStanding?.verdict === 'stop' && (
                 <div className="setup-funds">
                   {setupStanding.reason === 'no_funds' || setupStanding.reason === 'runway' ? (
                     <>
                       <p>
-                        <strong>Your 0G Storage account has no funds yet.</strong> Add funds, then create your drive.
+                        <strong>{t("legacy.app.your_0g_storage_account_has_no_funds")}</strong>  {t("legacy.app.add_funds_then_create_your_drive")}
                       </p>
                       <AccountFunds
                         accountId={setupStanding.accountId}
@@ -3208,24 +3191,24 @@ export default function App() {
                   ) : (
                     <p className="error-text">
                       <Icon name="alert" />
-                      Your 0G Storage account can’t store files now ({setupStanding.reason ?? 'stopped'}).
+                      {t("legacy.app.your_0g_storage_account_can_t_store_")}{setupStanding.reason ?? t("legacy.app.stopped")}).
                     </p>
                   )}
                 </div>
               )}
               <div className="banner-actions">
                 <button className="btn primary" disabled={restoreBusy !== null || setupStopped} onClick={() => void createDrive()}>
-                  {restoreBusy ?? (masterKeyHex ? 'Finish setup' : 'Create my drive')}
+                  {restoreBusy ?? (masterKeyHex ? t("start.create.finishAction") : t("start.create.action"))}
                 </button>
                 {!masterKeyHex && (
                   <>
                     <input
                       className="key-input"
-                      placeholder="or import an existing 0x… key"
+                      placeholder={t("legacy.app.or_import_an_existing_0x_key")}
                       value={keyImport}
                       onChange={(e) => setKeyImport(e.target.value)}
                     />
-                    <button className="btn" onClick={importKey}>Import</button>
+                    <button className="btn" onClick={importKey}>{t("legacy.app.import")}</button>
                   </>
                 )}
               </div>
@@ -3238,15 +3221,12 @@ export default function App() {
                     void createDriveWithPassword()
                   }}
                 >
-                  <strong>Set up with a recovery password instead.</strong> Your drive key is locked
-                  with this password and kept with your drive on 0G: it’s how you open the drive on
-                  another device (or with its key file). Nobody can reset it. Setup asks for 1 signature
-                  (linking your wallet to your drive).
+                  <strong>{t("legacy.app.set_up_with_a_recovery_password_inst")}</strong>  {t("legacy.app.your_drive_key_is_locked_with_this_p")}
                   <div className="banner-actions">
                     <input
                       className="key-input"
                       type="password"
-                      placeholder={`recovery password (at least ${MIN_PASSWORD} characters)`}
+                      placeholder={t("legacy.app.recovery_password_at_least_p0_charac", { p0: MIN_PASSWORD })}
                       value={setupPw1}
                       onChange={(e) => setSetupPw1(e.target.value)}
                       autoComplete="new-password"
@@ -3254,13 +3234,13 @@ export default function App() {
                     <input
                       className="key-input"
                       type="password"
-                      placeholder="type it again"
+                      placeholder={t("legacy.app.type_it_again")}
                       value={setupPw2}
                       onChange={(e) => setSetupPw2(e.target.value)}
                       autoComplete="new-password"
                     />
                     <button className="btn primary" type="submit" disabled={restoreBusy !== null || setupStopped || !setupPw1 || !setupPw2}>
-                      {restoreBusy ?? 'Create with password'}
+                      {restoreBusy ?? t("legacy.app.create_with_password")}
                     </button>
                   </div>
                 </form>
@@ -3272,11 +3252,10 @@ export default function App() {
 
       {wallet && !readOnly && masterKeyHex && card && keyFileNudge && (
         <div className="banner key">
-          <strong>Your drive is ready.</strong> It opens on another device only with its recovery
-          password or its key file: export the key file and keep it somewhere safe.
+          <strong>{t("legacy.app.your_drive_is_ready")}</strong>  {t("legacy.app.it_opens_on_another_device_only_with")}
           <div className="banner-actions">
-            <button className="btn primary" onClick={downloadKeyBackup}>Export key file</button>
-            <button className="btn" onClick={() => setKeyFileNudge(false)}>Later</button>
+            <button className="btn primary" onClick={downloadKeyBackup}>{t("nav.security.exportKeyFileAria")}</button>
+            <button className="btn" onClick={() => setKeyFileNudge(false)}>{t("start.ready.later")}</button>
           </div>
         </div>
       )}
@@ -3290,10 +3269,10 @@ export default function App() {
           <div className="banner-actions">
             {stoppedWords(standing).fundable && (
               <button className="btn primary" onClick={() => setFundsOpen(true)}>
-                Add funds
+                {t("common.addFunds")}
               </button>
             )}
-            <button className="btn small" onClick={() => setStoppedBannerHidden(true)} aria-label="Hide this notice" title="Hide">
+            <button className="btn small" onClick={() => setStoppedBannerHidden(true)} aria-label={t("standing.hideNotice")} title={t("legacy.app.hide")}>
               <Icon name="close" />
             </button>
           </div>
@@ -3312,7 +3291,7 @@ export default function App() {
                   onClick={() => { setView('drive'); setCurrentPath('') }}
                 >
                   <FolderGlyph />
-                  <span>My Drive</span>
+                  <span>{t("legacy.app.my_drive")}</span>
                 </button>
                 {buildTree(drive.paths).map((node) => (
                   <TreeRow
@@ -3337,9 +3316,9 @@ export default function App() {
                   onClick={() => { smart.clearSearch(); setView('categories') }}
                 >
                   <Icon name="tag" className="tree-folder-ico" />
-                  <span>Tags</span>
+                  <span>{t("nav.tags")}</span>
                   {suggestions.fresh > 0 && cats?.topics && !readOnly && (
-                    <span className="nav-count nav-fresh" title="New suggested tags">{suggestions.fresh} new</span>
+                    <span className="nav-count nav-fresh" title={t("nav.newSuggestedTags")}>{suggestions.fresh}  {t("legacy.app.new")}</span>
                   )}
                 </button>
                 <button
@@ -3348,7 +3327,7 @@ export default function App() {
                   data-guide="trash"
                 >
                   <svg className="tree-folder-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6" /></svg>
-                  <span>Trash</span>
+                  <span>{t("nav.trash")}</span>
                   {drive.trash?.files.length ? (
                     <span className="nav-count">{drive.trash.files.length}</span>
                   ) : null}
@@ -3357,16 +3336,16 @@ export default function App() {
               {wallet && masterKeyHex && !readOnly && (
                 <SideSection
                   id="storage"
-                  title="Storage"
+                  title={t("legacy.app.storage")}
                   summary={
                     standing === undefined ? null : standing?.verdict === 'serve' ? (
                       accountBalance ? (
-                        accountBalance.low ? <span className="sec-off">Active · {accountBalance.amount}</span> : <SecOk>Active · {accountBalance.amount}</SecOk>
+                        accountBalance.low ? <span className="sec-off">{t("legacy.app.active")} {accountBalance.amount}</span> : <SecOk>{t("legacy.app.active")} {accountBalance.amount}</SecOk>
                       ) : (
-                        <SecOk>Active</SecOk>
+                        <SecOk>{t("settings.account.active")}</SecOk>
                       )
                     ) : (
-                      <span className="sec-off">{standing ? 'Stopped' : 'Not set up'}</span>
+                      <span className="sec-off">{standing ? t("settings.account.stopped") : t("settings.account.notSetUp")}</span>
                     )
                   }
                   folded={folded.has('storage')}
@@ -3382,13 +3361,13 @@ export default function App() {
                       }
                       status={
                         standing === undefined ? (
-                          <SecOff>Checking…</SecOff>
+                          <SecOff>{t("settings.account.checking")}</SecOff>
                         ) : standing === null ? (
-                          <SecOff>Not set up</SecOff>
+                          <SecOff>{t("settings.account.notSetUp")}</SecOff>
                         ) : standing.verdict === 'serve' ? (
-                          <SecOk>Active</SecOk>
+                          <SecOk>{t("settings.account.active")}</SecOk>
                         ) : (
-                          <SecOff>Stopped{standing.reason ? ` · ${standing.reason}` : ''}</SecOff>
+                          <SecOff>{t("settings.account.stopped")}{standing.reason ? ` · ${standing.reason}` : ''}</SecOff>
                         )
                       }
                       action={
@@ -3405,10 +3384,10 @@ export default function App() {
                                 () => log(`Your 0G Storage account id: ${standing.accountId}`)
                               )
                             }}
-                            aria-label="Copy your 0G Storage account id"
+                            aria-label={t("legacy.accountfunds.copy_your_0g_storage_account_id")}
                             title={standing.accountId}
                           >
-                            {accountCopied ? 'Copied' : 'Copy account id'}
+                            {accountCopied ? t("common.copied") : t("legacy.app.copy_account_id")}
                           </button>
                         ) : null
                       }
@@ -3420,7 +3399,7 @@ export default function App() {
                         hint="What your 0G Storage account has left to pay for your files’ space, as 0G last read it."
                         status={
                           accountBalance === null ? (
-                            <SecOff>Reading…</SecOff>
+                            <SecOff>{t("settings.account.reading")}</SecOff>
                           ) : (
                             <span className={`sec-balance${accountBalance.low ? ' low' : ''}`}>
                               <strong>{accountBalance.amount}</strong>
@@ -3435,10 +3414,10 @@ export default function App() {
                         id="funds"
                         label="Funds"
                         hint="Add funds to your 0G Storage account by card."
-                        status={standing.verdict === 'stop' ? <SecOff>Needed</SecOff> : null}
+                        status={standing.verdict === 'stop' ? <SecOff>{t("legacy.app.needed")}</SecOff> : null}
                         action={
                           <button className="sec-action" onClick={() => setFundsOpen(true)}>
-                            Add funds
+                            {t("common.addFunds")}
                           </button>
                         }
                       />
@@ -3449,8 +3428,8 @@ export default function App() {
               {wallet && masterKeyHex && (
                 <SideSection
                   id="security"
-                  title="Security"
-                  summary={readOnly ? null : securityGaps.length ? <span className="sec-off">{securityGaps.join(' · ')}</span> : <SecOk>All set</SecOk>}
+                  title={t("legacy.app.security")}
+                  summary={readOnly ? null : securityGaps.length ? <span className="sec-off">{securityGaps.join(' · ')}</span> : <SecOk>{t("legacy.app.all_set")}</SecOk>}
                   folded={folded.has('security')}
                   onToggle={toggleSection}
                 >
@@ -3467,22 +3446,22 @@ export default function App() {
                           }
                           status={
                             // every drive is set up with one or the other (D48)
-                            card?.wrappedUnderSignature ? <SecOk>On</SecOk> : <SecOk>Password only</SecOk>
+                            card?.wrappedUnderSignature ? <SecOk>{t("nav.security.on")}</SecOk> : <SecOk>{t("settings.security.passwordOnly")}</SecOk>
                           }
                         />
                         <SecRow
                           id="password"
                           label="Password"
                           hint="Opens your drive read-only if you lose this wallet, after signing in with your email"
-                          status={hasPassword ? <SecOk>Set</SecOk> : <SecOff>{hasPassword === null && hasBackup ? 'Unknown' : 'Not set'}</SecOff>}
+                          status={hasPassword ? <SecOk>{t("nav.security.set")}</SecOk> : <SecOff>{hasPassword === null && hasBackup ? t("nav.security.unknown") : t("nav.security.notSet")}</SecOff>}
                           action={
                             <button
                               className="sec-action"
                               onClick={openPasswordDialog}
                               disabled={restoreBusy !== null}
-                              aria-label={hasPassword ? 'Change recovery password' : 'Set recovery password'}
+                              aria-label={hasPassword ? t("nav.security.changePasswordAria") : t("nav.security.setPasswordAria")}
                             >
-                              {hasPassword ? 'Change' : 'Set'}
+                              {hasPassword ? t("nav.security.change") : t("nav.security.set")}
                             </button>
                           }
                         />
@@ -3493,8 +3472,8 @@ export default function App() {
                       label="Key file"
                       hint="A copy of your drive key to keep offline"
                       action={
-                        <button className="sec-action" onClick={downloadKeyBackup} aria-label="Export key file">
-                          Export
+                        <button className="sec-action" onClick={downloadKeyBackup} aria-label={t("nav.security.exportKeyFileAria")}>
+                          {t("nav.security.export")}
                         </button>
                       }
                     />
@@ -3504,16 +3483,16 @@ export default function App() {
               )}
               <SideSection
                 id="on-device-ai"
-                title="On-device AI"
+                title={t("legacy.app.on_device_ai")}
                 summary={
                   !smart.enabled ? (
-                    <span className="sec-off">Off</span>
+                    <span className="sec-off">{t("legacy.app.off")}</span>
                   ) : smart.model.loading ? (
-                    <span className="sec-off">Loading…</span>
+                    <span className="sec-off">{t("legacy.app.loading")}</span>
                   ) : smart.model.error ? (
-                    <span className="sec-off">Names only</span>
+                    <span className="sec-off">{t("legacy.app.names_only")}</span>
                   ) : (
-                    <SecOk>On</SecOk>
+                    <SecOk>{t("nav.security.on")}</SecOk>
                   )
                 }
                 folded={folded.has('on-device-ai')}
@@ -3525,44 +3504,44 @@ export default function App() {
                     checked={smart.enabled}
                     onChange={(e) => smart.toggle(e.target.checked)}
                   />
-                  <span>Smart search &amp; organize</span>
+                  <span>{t("legacy.app.smart_search_amp_organize")}</span>
                 </label>
                 <div className="sec-item muted">
                   {smart.model.loading
                     ? describeModelStatus(smart.model)
                     : smart.model.error && smart.enabled
-                      ? `Models failed to load (${modelErrorReason(smart.model.error)}). Search matches names only; retry from the search box.`
+                      ? t("legacy.app.models_failed_to_load_p0_search_matc", { p0: modelErrorReason(smart.model.error) })
                       : smart.enabled
-                      ? 'Runs on this device. Models (~250 MB) download once.'
+                      ? t("legacy.app.runs_on_this_device_models_250_mb_do")
                       : isPhone()
-                      ? 'Off — search matches file names only. Off on phones at first: the models need about 600 MB of memory.'
-                      : 'Off — search matches file names only.'}
+                      ? t("legacy.app.off_search_matches_file_names_only_o")
+                      : t("legacy.app.off_search_matches_file_names_only")}
                 </div>
                 {smart.enabled && !readOnly && (smart.index.remaining > 0 || smart.index.unsaved > 0 || smart.index.nameOnly > 0) && (
                   <div className="sec-item muted search-index" aria-live="polite">
                     {smart.index.remaining > 0 && (
                       <div>
                         {smart.index.working
-                          ? `Indexing ${smart.index.working}… ${smart.index.remaining} to go`
-                          : `${smart.index.remaining} file${smart.index.remaining === 1 ? '' : 's'} to index for search`}
+                          ? t("legacy.app.indexing_p0_p1_to_go", { p0: smart.index.working, p1: smart.index.remaining })
+                          : t("legacy.app.p0_file_p1_to_index_for_search", { p0: smart.index.remaining, p1: smart.index.remaining === 1 ? '' : 's' })}
                       </div>
                     )}
                     {smart.index.unsaved > 0 && (
                       <div>
-                        {smart.index.unsaved} indexed on this device ·{' '}
+                        {smart.index.unsaved}  {t("legacy.app.indexed_on_this_device")}{' '}
                         <button
                           className="link"
                           disabled={busy !== null || smart.saving}
                           onClick={() => void smart.saveIndex()}
-                          title="Save these files' search entries in your drive, for your other devices. They're also saved with your next change."
+                          title={t("legacy.app.save_these_files_search_entries_in_y")}
                         >
-                          Save
+                          {t("common.save")}
                         </button>
                       </div>
                     )}
                     {smart.index.nameOnly > 0 && (
-                      <div title="Their content couldn't be read (or has no text), so search matches their names only.">
-                        {smart.index.nameOnly} indexed by name only
+                      <div title={t("legacy.app.their_content_couldn_t_be_read_or_ha")}>
+                        {smart.index.nameOnly}  {t("legacy.app.indexed_by_name_only")}
                       </div>
                     )}
                   </div>
@@ -3571,7 +3550,7 @@ export default function App() {
             </>
           ) : (
             <div className="sidebar-empty">
-              {wallet ? 'Setting up your drive…' : 'Connect your wallet to begin.'}
+              {wallet ? t("legacy.app.setting_up_your_drive") : t("legacy.app.connect_your_wallet_to_begin")}
             </div>
           )}
         </aside>
@@ -3589,13 +3568,13 @@ export default function App() {
             />
             <nav className="breadcrumb">
               <button className="crumb" onClick={() => { setView('drive'); setCurrentPath('') }}>
-                My drive
+                {t("common.myDrive")}
               </button>
               {view === 'drive' && crumbsHidden > 0 && (
                 <span>
                   <span className="crumb-sep">/</span>
                   <button className="crumb crumb-more" onClick={() => setCrumbsOpen(true)}
-                    title={pathSegments.slice(0, crumbsHidden).join(' / ')} aria-label="Show the whole path">
+                    title={pathSegments.slice(0, crumbsHidden).join(' / ')} aria-label={t("legacy.app.show_the_whole_path")}>
                     …
                   </button>
                 </span>
@@ -3611,25 +3590,25 @@ export default function App() {
                   </button>
                 </span>
               ))}
-              {view === 'trash' && <span className="crumb-sep">/ Trash</span>}
-              {view === 'categories' && <span className="crumb-sep">/ Tags</span>}
+              {view === 'trash' && <span className="crumb-sep">{t("legacy.app.trash")}</span>}
+              {view === 'categories' && <span className="crumb-sep">{t("legacy.app.tags")}</span>}
             </nav>
             <div className="toolbar-actions">
               {selectedIds.length > 0 && (
                 <div className="sel-bar">
-                  <span className="sel-count">{selectedIds.length} selected</span>
+                  <span className="sel-count">{selectedIds.length}  {t("legacy.app.selected")}</span>
                   {view === 'trash' ? (
                     <>
                       <button className="btn small" disabled={busyText !== null} onClick={restoreSelected}>
-                        Restore selected
+                        {t("legacy.app.restore_selected")}
                       </button>
                       <button className="btn small danger" disabled={busyText !== null} onClick={trashSelected}>
-                        Delete forever
+                        {t("common.deleteForever")}
                       </button>
                     </>
                   ) : readOnly ? (
                     <button className="btn small danger" disabled={busyText !== null} onClick={trashSelected}>
-                      Trash selected
+                      {t("legacy.app.trash_selected")}
                     </button>
                   ) : (
                     <>
@@ -3642,29 +3621,29 @@ export default function App() {
                             ? shownFiles.find((f) => f.id === selectedIds[0])?.name ?? '1 file'
                             : `${selectedIds.length} files`,
                         })}>
-                        Move to…
+                        {t("common.moveTo")}
                       </button>
                       <button className="btn small" disabled={busyText !== null} onClick={() => setCategorizeFor(selectedIds)}>
                         <Icon name="tag" />
-                        Add tag
+                        {t("common.addTag")}
                       </button>
                       <button className="btn small danger" disabled={busyText !== null} onClick={trashSelected}>
-                        Trash selected
+                        {t("legacy.app.trash_selected")}
                       </button>
                     </>
                   )}
-                  <button className="btn small" onClick={() => setSelectedIds([])}>Clear</button>
+                  <button className="btn small" onClick={() => setSelectedIds([])}>{t("legacy.app.clear")}</button>
                 </div>
               )}
               {view === 'drive' && !readOnly && (
                 <button className="btn small" disabled={busyText !== null} onClick={newFolder} data-guide="new-folder">
                   <Icon name="folderPlus" />
-                  New folder
+                  {t("files.newFolder")}
                 </button>
               )}
               {view === 'trash' && (drive?.trash?.files.length ?? 0) > 0 && (
                 <button className="btn small danger" disabled={busyText !== null} onClick={() => void emptyTrash()}>
-                  Empty trash
+                  {t("files.emptyTrash")}
                 </button>
               )}
               <button
@@ -3674,13 +3653,13 @@ export default function App() {
                 data-guide="sync"
               >
                 <Icon name="sync" />
-                Sync
+                {t("legacy.app.sync")}
               </button>
-              <div className="layout-toggle" role="group" aria-label="Layout">
+              <div className="layout-toggle" role="group" aria-label={t("breadcrumb.layout")}>
                 <button
                   className={layout === 'list' ? 'active' : ''}
                   onClick={() => chooseLayout('list')}
-                  title="List view"
+                  title={t("breadcrumb.listView")}
                   aria-pressed={layout === 'list'}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
@@ -3688,7 +3667,7 @@ export default function App() {
                 <button
                   className={layout === 'grid' ? 'active' : ''}
                   onClick={() => chooseLayout('grid')}
-                  title="Grid view"
+                  title={t("breadcrumb.gridView")}
                   aria-pressed={layout === 'grid'}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" /></svg>
@@ -3701,9 +3680,9 @@ export default function App() {
         {queue.length > 0 && (
           <section className="queue">
             <h2>
-              Uploads <span className="count">{queue.filter((q) => q.state !== 'done' && q.state !== 'error').length} active</span>
+              {t("upload.region")} <span className="count">{queue.filter((q) => q.state !== 'done' && q.state !== 'error').length}  {t("legacy.app.active_2")}</span>
               {queue.every((q) => q.state === 'done' || q.state === 'error') && (
-                <button className="btn small" onClick={() => setQueue([])}>clear</button>
+                <button className="btn small" onClick={() => setQueue([])}>{t("legacy.app.clear_2")}</button>
               )}
             </h2>
             {queue.map((q) => (
@@ -3711,13 +3690,13 @@ export default function App() {
                 <span className="q-name">{q.name}</span>
                 <span className="q-size">{fmtSize(q.size)}</span>
                 <span className={`q-state s-${q.state}`}>
-                  {q.state === 'uploading' && (q.percent !== undefined ? `${q.percent}%` : 'uploading')}
+                  {q.state === 'uploading' && (q.percent !== undefined ? `${q.percent}%` : t("legacy.app.uploading"))}
                   {(q.state === 'sealing' || q.state === 'registering') && <Icon name="clock" />}
-                  {q.state === 'sealing' && 'sealing'}
-                  {q.state === 'registering' && 'saving to your drive'}
+                  {q.state === 'sealing' && t("legacy.app.sealing")}
+                  {q.state === 'registering' && t("legacy.app.saving_to_your_drive")}
                   {q.state === 'done' && <><Icon name="check" />{q.message ?? 'stored'}</>}
                   {q.state === 'error' && <><Icon name="alert" />{q.message ?? 'failed'}</>}
-                  {q.state === 'queued' && 'queued'}
+                  {q.state === 'queued' && t("upload.state.queued")}
                 </span>
                 {q.state === 'uploading' && q.message && (
                   <span className="q-msg muted">{q.message}</span>
@@ -3754,19 +3733,19 @@ export default function App() {
             <div className="dropzone-inner">
               <div className="dropzone-title">
                 {view === 'trash'
-                  ? 'Trash view — switch to My drive to upload'
+                  ? t("legacy.app.trash_view_switch_to_my_drive_to_upl")
                   : view === 'categories'
-                    ? 'Tags view — open a folder to upload'
+                    ? t("legacy.app.tags_view_open_a_folder_to_upload")
                     : (
                     <>
-                      <span className="dz-pointer">Drop files here or click to upload</span>
-                      <span className="dz-touch">Tap to upload files</span>
+                      <span className="dz-pointer">{t("legacy.app.drop_files_here_or_click_to_upload")}</span>
+                      <span className="dz-touch">{t("legacy.app.tap_to_upload_files")}</span>
                       {currentPath !== '' && ` to ${currentPath}`}
                     </>
                   )}
               </div>
               <div className="dropzone-sub">
-                Per-file encryption · stored on 0G Storage
+                {t("legacy.app.per_file_encryption_stored_on_0g_sto")}
               </div>
             </div>
           </label>
@@ -3789,15 +3768,15 @@ export default function App() {
             }}
             actions={(m) => (
               <>
-                <button className="btn small" disabled={busy !== null} onClick={() => download(m)} title="Download" aria-label="Download">
+                <button className="btn small" disabled={busy !== null} onClick={() => download(m)} title={t("common.download")} aria-label={t("common.download")}>
                   <ActionLabel icon="download" />
                 </button>
                 <button
                   className="btn small"
                   disabled={busy !== null || !m.wrappedKey}
-                  title={m.wrappedKey ? 'Share this file' : 'Legacy file — re-upload to enable sharing'}
+                  title={m.wrappedKey ? t("legacy.app.share_this_file") : t("legacy.app.legacy_file_re_upload_to_enable_shar")}
                   onClick={() => openShare(m)}
-                  aria-label="Share"
+                  aria-label={t("common.share")}
                 >
                   <ActionLabel icon="share" />
                 </button>
@@ -3835,15 +3814,15 @@ export default function App() {
             }}
             actions={(m) => (
               <>
-                <button className="btn small" disabled={busy !== null} onClick={() => download(m)} title="Download" aria-label="Download">
+                <button className="btn small" disabled={busy !== null} onClick={() => download(m)} title={t("common.download")} aria-label={t("common.download")}>
                   <ActionLabel icon="download" />
                 </button>
                 <button
                   className="btn small"
                   disabled={busy !== null || !m.wrappedKey}
-                  title={m.wrappedKey ? 'Share this file' : 'Legacy file — re-upload to enable sharing'}
+                  title={m.wrappedKey ? t("legacy.app.share_this_file") : t("legacy.app.legacy_file_re_upload_to_enable_shar")}
                   onClick={() => openShare(m)}
-                  aria-label="Share"
+                  aria-label={t("common.share")}
                 >
                   <ActionLabel icon="share" />
                 </button>
@@ -3856,7 +3835,7 @@ export default function App() {
             <div className="ai-bar">
               <button className="btn small" disabled={busy !== null || smart.suggesting} onClick={smart.findSuggestions}>
                 <Icon name="sparkles" />
-                {smart.suggesting ? 'Thinking…' : 'Suggest organization'}
+                {smart.suggesting ? t("files.thinking") : t("files.suggestOrganization")}
               </button>
             </div>
           )}
@@ -3870,42 +3849,42 @@ export default function App() {
           )}
           <div className="files-head">
             <h2 title={view === 'drive' && currentPath !== '' ? currentPath : undefined}>
-              {view === 'trash' ? 'Trash' : currentPath === '' ? 'My drive' : baseName(currentPath)}{' '}
+              {view === 'trash' ? t("nav.trash") : currentPath === '' ? t("common.myDrive") : baseName(currentPath)}{' '}
               <span className="count">{shownFiles.length}</span>
             </h2>
             {view === 'drive' && shownFiles.length > 0 && (
               <label className="group-toggle">
                 <input type="checkbox" checked={groupBy} onChange={(e) => chooseGroupBy(e.target.checked)} />
-                Group by tag
+                {t("legacy.app.group_by_tag")}
               </label>
             )}
           </div>
           {view === 'trash' && (
             <p className="trash-note muted">
               {readOnly
-                ? 'Files in trash are still stored, and paid for, until you delete them forever.'
-                : `Files in trash are deleted forever after ${TRASH_DAYS} days.`}
+                ? t("files.trashNoteReadOnly")
+                : t("legacy.app.files_in_trash_are_deleted_forever_a", { p0: TRASH_DAYS })}
             </p>
           )}
           {folderBlock}
           {shownFiles.length === 0 && shownFolders.length > 0 ? null : shownFiles.length === 0 && view === 'drive' && drive ? (
             <div className="hero">
               <HeroIcon />
-              <h3>Your drive lives on 0G Storage</h3>
+              <h3>{t("legacy.app.your_drive_lives_on_0g_storage")}</h3>
               <p className="hero-sub">
-                Encrypted per file · paid from your storage balance · restorable on any device with one signature
+                {t("legacy.app.encrypted_per_file_paid_from_your_st")}
               </p>
-              <p className="hero-hint">Use the upload zone above to store your first file</p>
+              <p className="hero-hint">{t("legacy.app.use_the_upload_zone_above_to_store_y")}</p>
             </div>
           ) : shownFiles.length === 0 ? (
             <p className="empty">
-              {view === 'trash' ? 'Trash is empty.' : ''}
+              {view === 'trash' ? t("legacy.app.trash_is_empty") : ''}
             </p>
           ) : layout === 'grid' ? (
             <>
             <label className="grid-select-all">
               <SelectAllBox total={shownFiles.length} selected={selectedIds.length} onChange={toggleAll} />
-              <span>Select all</span>
+              <span>{t("files.selectAll")}</span>
             </label>
             <div className={sections ? 'grid-sections' : 'grid'}>
               {sections
@@ -3925,10 +3904,10 @@ export default function App() {
                   <th className="th-check">
                     <SelectAllBox total={shownFiles.length} selected={selectedIds.length} onChange={toggleAll} />
                   </th>
-                  <th>Name</th>
-                  <th className="col-wide">Size</th>
-                  <th className="col-wide">Uploaded</th>
-                  <th className="col-wide">Root</th>
+                  <th>{t("files.col.name")}</th>
+                  <th className="col-wide">{t("files.col.size")}</th>
+                  <th className="col-wide">{t("files.col.uploaded")}</th>
+                  <th className="col-wide">{t("legacy.app.root")}</th>
                   <th></th>
                 </tr>
               </thead>
@@ -3952,9 +3931,9 @@ export default function App() {
         )}
 
         <section className="activity">
-          <h2>Activity</h2>
+          <h2>{t("nav.activity")}</h2>
           {activities.length === 0 ? (
-            <p className="empty">Nothing yet.</p>
+            <p className="empty">{t("wc.debugEmpty")}</p>
           ) : (
             <ul>
               {activities.map((a) => (
@@ -3994,16 +3973,16 @@ export default function App() {
           <div
             className="modal funds-modal"
             role="dialog"
-            aria-label="Add funds"
+            aria-label={t("common.addFunds")}
             tabIndex={-1}
             ref={focusOnMount}
             onClick={(e) => e.stopPropagation()}
           >
-            <h2>Add funds</h2>
+            <h2>{t("common.addFunds")}</h2>
             <p className="muted">
               {standing.verdict === 'serve'
-                ? 'Your 0G Storage account is active. Funds you add keep it paying for your files’ space.'
-                : `Your 0G Storage account can’t store files now (${standing.reason ?? 'stopped'}).`}
+                ? t("legacy.app.your_0g_storage_account_is_active_fu")
+                : t("legacy.app.your_0g_storage_account_can_t_store__2", { p0: standing.reason ?? 'stopped' })}
             </p>
             <AccountFunds
               accountId={standing.accountId}
@@ -4018,7 +3997,7 @@ export default function App() {
             />
             <div className="modal-actions">
               <button className="btn" type="button" onClick={() => setFundsOpen(false)}>
-                Close
+                {t("common.close")}
               </button>
             </div>
           </div>
@@ -4047,22 +4026,19 @@ export default function App() {
               void submitPassword()
             }}
           >
-            <h2>{hasPassword ? 'Change recovery password' : 'Set a recovery password'}</h2>
+            <h2>{hasPassword ? t("nav.security.changePasswordAria") : t("modals.password.setTitle")}</h2>
             <p className="muted">
-              Opens your drive (read-only) if you lose this wallet: on the start screen, choose
-              “Open your drive with its recovery password” and enter your wallet address and this
-              password.
+              {t("legacy.app.opens_your_drive_read_only_if_you_lo")}
             </p>
             <p className="muted">
-              The locked backup is public, so anyone can try to guess the password: use a long one —
-              several unrelated words. Nobody can reset it for you.
-              {hasPassword && ' The new password replaces the current one, which stops working.'}
-              {card && !card.wrappedUnderSignature && ' This drive has no wallet-signature recovery: the password (or the key file) is the only way to open it on another device.'}
+              {t("legacy.app.the_locked_backup_is_public_so_anyon")}
+              {hasPassword && t("legacy.app.the_new_password_replaces_the_curren")}
+              {card && !card.wrappedUnderSignature && t("legacy.app.this_drive_has_no_wallet_signature_r")}
             </p>
             <input
               className="key-input wide"
               type="password"
-              placeholder={`new password (at least ${MIN_PASSWORD} characters)`}
+              placeholder={t("legacy.app.new_password_at_least_p0_characters", { p0: MIN_PASSWORD })}
               value={pw1}
               onChange={(e) => setPw1(e.target.value)}
               autoComplete="new-password"
@@ -4071,7 +4047,7 @@ export default function App() {
             <input
               className="key-input wide"
               type="password"
-              placeholder="type it again"
+              placeholder={t("legacy.app.type_it_again")}
               value={pw2}
               onChange={(e) => setPw2(e.target.value)}
               autoComplete="new-password"
@@ -4079,13 +4055,13 @@ export default function App() {
             {pwError && <p className="error-text"><Icon name="alert" />{pwError}</p>}
             <div className="modal-actions">
               <button className="btn" type="button" onClick={() => setPwDialog(false)} disabled={restoreBusy !== null}>
-                Cancel
+                {t("common.cancel")}
               </button>
               <button className="btn primary" type="submit" disabled={restoreBusy !== null || !pw1 || !pw2}>
-                {restoreBusy ?? (hasPassword ? 'Change password' : 'Set password')}
+                {restoreBusy ?? (hasPassword ? t("modals.password.changeAction") : t("modals.password.setAction"))}
               </button>
             </div>
-            <p className="muted small-print">Saved with your drive on 0G</p>
+            <p className="muted small-print">{t("legacy.app.saved_with_your_drive_on_0g")}</p>
           </form>
         </div>
       )}
@@ -4113,7 +4089,7 @@ export default function App() {
               <form
                 className="modal dup-modal"
                 role="dialog"
-                aria-label="Files with the same name"
+                aria-label={t("legacy.app.files_with_the_same_name")}
                 onClick={(e) => e.stopPropagation()}
                 onKeyDown={(e) => e.key === 'Escape' && resolve({ kind: 'cancel' })}
                 onSubmit={(e) => {
@@ -4122,23 +4098,22 @@ export default function App() {
                 }}
               >
                 <h2>
-                  {items.length === 1 ? `“${items[0].name}” is already here` : `${items.length} names are already here`}
+                  {items.length === 1 ? t("legacy.app.p0_is_already_here", { p0: items[0].name }) : t("legacy.app.p0_names_are_already_here", { p0: items.length })}
                 </h2>
                 <p className="muted">
-                  Upload them under new names (edit them below){anyReplaceable ? ', replace the files already here' : ''}, or
-                  skip them.
+                  {t("legacy.app.upload_them_under_new_names_edit_the")}{anyReplaceable ? t("legacy.app.replace_the_files_already_here") : ''}{t("legacy.app.or_skip_them")}
                 </p>
                 <ul className="dup-list">
                   {items.map((it, j) => (
                     <li key={j}>
                       <label className="dup-from" htmlFor={`dup-name-${j}`}>
                         {it.name}
-                        {it.replaceable ? '' : ' · already uploading or in this drop'}
+                        {it.replaceable ? '' : t("legacy.app.already_uploading_or_in_this_drop")}
                       </label>
                       <input
                         id={`dup-name-${j}`}
                         className="key-input wide"
-                        aria-label={`New name for ${it.name}`}
+                        aria-label={t("legacy.app.new_name_for_p0", { p0: it.name })}
                         value={dupNames[j] ?? ''}
                         maxLength={300}
                         onChange={(e) => setDupNames((ns) => ns.map((n, x) => (x === j ? e.target.value : n)))}
@@ -4157,16 +4132,15 @@ export default function App() {
                 </ul>
                 {anyReplaceable && (
                   <p className="muted small-print">
-                    Replace moves the file{items.filter((it) => it.replaceable).length === 1 ? '' : 's'} already here to trash (you
-                    can restore {items.filter((it) => it.replaceable).length === 1 ? 'it' : 'them'}), in the same change.
+                    {t("legacy.app.replace_moves_the_file")}{items.filter((it) => it.replaceable).length === 1 ? '' : 's'}  {t("legacy.app.already_here_to_trash_you_can_restor")} {items.filter((it) => it.replaceable).length === 1 ? t("legacy.app.it") : t("legacy.app.them")}{t("legacy.app.in_the_same_change")}
                   </p>
                 )}
                 <div className="modal-actions">
                   <button className="btn" type="button" onClick={() => resolve({ kind: 'cancel' })}>
-                    Cancel
+                    {t("common.cancel")}
                   </button>
                   <button className="btn" type="button" onClick={() => resolve({ kind: 'skip' })}>
-                    Skip
+                    {t("modals.dup.skip")}
                   </button>
                   {anyReplaceable && (
                     <button
@@ -4175,11 +4149,11 @@ export default function App() {
                       disabled={!replaceOk}
                       onClick={() => resolve({ kind: 'replace', names: names() })}
                     >
-                      Replace
+                      {t("modals.dup.replace")}
                     </button>
                   )}
                   <button className="btn primary" type="submit" disabled={!keepOk}>
-                    Upload with these names
+                    {t("legacy.app.upload_with_these_names")}
                   </button>
                 </div>
               </form>
@@ -4216,10 +4190,10 @@ export default function App() {
                 if (!problem) void submitRename()
               }}
             >
-              <h2>{isFile ? 'Rename file' : 'Rename folder'}</h2>
+              <h2>{isFile ? t("modals.rename.fileTitle") : t("modals.rename.folderTitle")}</h2>
               <input
                 className="key-input wide"
-                aria-label="New name"
+                aria-label={t("modals.rename.newName")}
                 value={renameTo}
                 maxLength={300}
                 onChange={(e) => setRenameTo(e.target.value)}
@@ -4236,24 +4210,24 @@ export default function App() {
               {extChanged && (
                 <p className="muted">
                   {ext(name)
-                    ? `The extension changes from “.${ext(oldName) || '(none)'}” to “.${ext(name)}”. `
-                    : 'The name has no extension. '}
-                  0GDrive keeps opening it as the type it was uploaded as; other apps may treat it differently after download.
+                    ? t("legacy.app.the_extension_changes_from_p0_to_p1", { p0: ext(oldName) || '(none)', p1: ext(name) })
+                    : t("legacy.app.the_name_has_no_extension")}
+                  {t("legacy.app.0gdrive_keeps_opening_it_as_the_type")}
                 </p>
               )}
               {renameError && <p className="error-text"><Icon name="alert" />{renameError}</p>}
               <div className="modal-actions">
                 <button className="btn" type="button" onClick={() => setRenameFor(null)} disabled={dialogBusy}>
-                  Cancel
+                  {t("common.cancel")}
                 </button>
                 <button className="btn primary" type="submit" disabled={dialogBusy || !!problem || name === oldName}>
-                  {dialogBusy ? 'Renaming…' : 'Rename'}
+                  {dialogBusy ? t("modals.rename.renaming") : t("common.rename")}
                 </button>
               </div>
               <p className="muted small-print">
                 {isFile
-                  ? 'The file itself isn’t re-uploaded · links you already shared keep the old name'
-                  : 'Nothing inside is re-uploaded · subfolders and files keep their place'}
+                  ? t("legacy.app.the_file_itself_isn_t_re_uploaded_li")
+                  : t("legacy.app.nothing_inside_is_re_uploaded_subfol")}
               </p>
             </form>
           </div>
@@ -4308,9 +4282,9 @@ export default function App() {
                 if (moveDest !== null && !problem) void submitMove()
               }}
             >
-              <h2>Move “{moveFor.kind === 'folder' ? baseName(moveFor.path) : moveFor.label}”</h2>
-              <p className="muted">Choose where it goes.</p>
-              <div className="move-list" role="listbox" aria-label="Destination folder">
+              <h2>{t("legacy.app.move")}{moveFor.kind === 'folder' ? baseName(moveFor.path) : moveFor.label}”</h2>
+              <p className="muted">{t("legacy.app.choose_where_it_goes")}</p>
+              <div className="move-list" role="listbox" aria-label={t("modals.move.destLabel")}>
                 {options.map((p) => {
                   const isHere = p === here
                   const disabled = isHere || blocked(p)
@@ -4327,9 +4301,9 @@ export default function App() {
                       onClick={() => setMoveDest(p)}
                     >
                       <FolderGlyph />
-                      <span className="move-name">{p === '' ? 'My drive' : baseName(p)}</span>
-                      {isHere && <span className="muted move-note">current</span>}
-                      {movePending.includes(p) && <span className="muted move-note">new</span>}
+                      <span className="move-name">{p === '' ? t("common.myDrive") : baseName(p)}</span>
+                      {isHere && <span className="muted move-note">{t("legacy.app.current")}</span>}
+                      {movePending.includes(p) && <span className="muted move-note">{t("legacy.app.new")}</span>}
                     </button>
                   )
                 })}
@@ -4337,14 +4311,14 @@ export default function App() {
               {moveNewName === null ? (
                 <button type="button" className="btn small move-new" disabled={dialogBusy}
                   onClick={() => setMoveNewName('')}>
-                  + New folder in {parentForNew === '' ? 'My drive' : `“${baseName(parentForNew)}”`}
+                  {t("legacy.app.new_folder_in")} {parentForNew === '' ? t("common.myDrive") : `“${baseName(parentForNew)}”`}
                 </button>
               ) : (
                 <div className="move-new-row">
                   <input
                     className="key-input"
-                    aria-label="New folder name"
-                    placeholder="Folder name"
+                    aria-label={t("legacy.app.new_folder_name")}
+                    placeholder={t("modals.move.folderPlaceholder")}
                     value={moveNewName}
                     maxLength={300}
                     autoFocus
@@ -4357,7 +4331,7 @@ export default function App() {
                     }}
                   />
                   <button type="button" className="btn small" disabled={newName === '' || !!newProblem} onClick={addNew}>
-                    Add
+                    {t("common.add")}
                   </button>
                 </div>
               )}
@@ -4366,13 +4340,13 @@ export default function App() {
               {moveError && <p className="error-text"><Icon name="alert" />{moveError}</p>}
               <div className="modal-actions">
                 <button className="btn" type="button" onClick={() => setMoveFor(null)} disabled={dialogBusy}>
-                  Cancel
+                  {t("common.cancel")}
                 </button>
                 <button className="btn primary" type="submit" disabled={dialogBusy || moveDest === null || !!problem}>
-                  {dialogBusy ? 'Moving…' : 'Move here'}
+                  {dialogBusy ? t("modals.move.moving") : t("modals.move.moveHere")}
                 </button>
               </div>
-              <p className="muted small-print">Nothing is re-uploaded{movePending.length > 0 ? ' · new folders are created in the same change' : ''}</p>
+              <p className="muted small-print">{t("legacy.app.nothing_is_re_uploaded")}{movePending.length > 0 ? t("legacy.app.new_folders_are_created_in_the_same_") : ''}</p>
             </form>
           </div>
         )
@@ -4381,13 +4355,12 @@ export default function App() {
       {shareFor && (
         <div className="modal-backdrop" {...closeOnBackdrop(() => setShareFor(null))}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Share “{shareFor.name}”</h2>
+            <h2>{t("legacy.app.share")}{shareFor.name}”</h2>
             <p className="muted">
-              Anyone with the link can download and decrypt this one file until the link ends. The key rides in the URL fragment and never touches a server.
-              Your 0G Storage account pays for each download.
+              {t("legacy.app.anyone_with_the_link_can_download_an")}
             </p>
             <label className="share-days">
-              <span>Link works for</span>
+              <span>{t("legacy.app.link_works_for")}</span>
               <select
                 value={shareDays}
                 onChange={(e) => {
@@ -4397,7 +4370,7 @@ export default function App() {
               >
                 {SHARE_DAYS.map((d) => (
                   <option key={d} value={d}>
-                    {d === 1 ? '1 day' : `${d} days`}
+                    {d === 1 ? t("legacy.app.1_day") : t("legacy.app.p0_days", { p0: d })}
                   </option>
                 ))}
               </select>
@@ -4413,14 +4386,14 @@ export default function App() {
                     log('Share link copied to clipboard.')
                   }}
                 >
-                  Copy
+                  {t("common.copy")}
                 </button>
               </div>
             )}
             <div className="modal-actions">
-              <button className="btn" onClick={() => setShareFor(null)}>Close</button>
+              <button className="btn" onClick={() => setShareFor(null)}>{t("common.close")}</button>
               <button className="btn primary" disabled={shareBusy !== null} onClick={doShare}>
-                {shareBusy ?? 'Create link'}
+                {shareBusy ?? t("share.createLink")}
               </button>
             </div>
           </div>
@@ -4428,19 +4401,19 @@ export default function App() {
       )}
 
       {!assistOpen && (
-        <button className="assist-fab" onClick={() => setAssistOpen(true)} aria-label="Ask the assistant" title="Ask about 0GDrive">
+        <button className="assist-fab" onClick={() => setAssistOpen(true)} aria-label={t("header.askAssistant")} title={t("legacy.app.ask_about_0gdrive")}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6l-4 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />
             <path d="M9.5 9.2a2.5 2.5 0 1 1 3.3 2.4c-.5.2-.8.6-.8 1.1v.3M12 15.2v.1" />
           </svg>
-          <span>Ask</span>
+          <span>{t("header.ask")}</span>
         </button>
       )}
       <AssistantPanel open={assistOpen} onClose={() => setAssistOpen(false)} getStatus={assistantStatus} show={showForAssistant} />
       <footer className="footer">
-        0GDrive · {NETWORK.chainName} ({NETWORK.chainId}) ·{' '}
+        {t("legacy.app.0gdrive")} {NETWORK.chainName} ({NETWORK.chainId}) ·{' '}
         <a href={NETWORK.faucetUrl} target="_blank" rel="noreferrer">
-          Get testnet 0G
+          {t("settings.network.getTestnet")}
         </a>
       </footer>
     </div>

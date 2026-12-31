@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { closeOnBackdrop } from './backdrop'
 import { Icon } from './icons'
 
+import { t } from './i18n'
 /**
  * The drive's own confirm and prompt boxes, in place of window.confirm and
  * window.prompt (which the browser draws in its own style). One question at
@@ -125,7 +126,7 @@ function AskBox({ q }: { q: Question }) {
         )}
         <div className="modal-actions">
           <button className="btn" type="button" ref={cancelRef} onClick={cancel}>
-            {q.cancel ?? 'Cancel'}
+            {q.cancel ?? t("common.cancel")}
           </button>
           <button className={`btn ${q.danger ? 'danger-solid' : 'primary'}`} type="submit" ref={actionRef}>
             {q.action}

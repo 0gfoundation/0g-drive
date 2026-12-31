@@ -14,6 +14,7 @@ import {
 import { isTouchDevice } from './OpenInWallet'
 import { closeOnBackdrop } from './backdrop'
 
+import { t } from './i18n'
 /** The pairing link as a QR code (SVG path, dark modules on white). */
 function QrCode({ text }: { text: string }) {
   const { size, path } = useMemo(() => {
@@ -27,7 +28,7 @@ function QrCode({ text }: { text: string }) {
   }, [text])
   // a 4-module quiet zone, as scanners expect
   return (
-    <svg className="wc-qr" viewBox={`-4 -4 ${size + 8} ${size + 8}`} role="img" aria-label="QR code to connect your wallet" shapeRendering="crispEdges">
+    <svg className="wc-qr" viewBox={`-4 -4 ${size + 8} ${size + 8}`} role="img" aria-label={t("wc.qrAria")} shapeRendering="crispEdges">
       <rect x="-4" y="-4" width={size + 8} height={size + 8} fill="#fff" />
       <path d={path} fill="#000" />
     </svg>
@@ -62,16 +63,16 @@ export function WalletConnectDialog() {
     const copy = () => void navigator.clipboard?.writeText(s.uri!).then(() => setCopied(true), () => undefined)
     return (
       <div className="modal-backdrop" {...closeOnBackdrop(cancelWalletConnect)}>
-        <div className="modal wc-dialog" role="dialog" aria-label="Connect with WalletConnect" onClick={(e) => e.stopPropagation()}>
+        <div className="modal wc-dialog" role="dialog" aria-label={t("wc.dialogAria")} onClick={(e) => e.stopPropagation()}>
           {touch ? (
             <>
-              <h2>Connect your wallet app</h2>
+              <h2>{t("wc.connectAppTitle")}</h2>
               {s.waitingFor ? (
                 <p className="wc-waiting">
-                  Approve the connection in {s.waitingFor}, then come back to this page.
+                  {t("legacy.walletconnectdialog.approve_the_connection_in")} {s.waitingFor}{t("legacy.walletconnectdialog.then_come_back_to_this_page")}
                 </p>
               ) : (
-                <p className="muted">Pick the wallet app on this phone. It opens, asks you to connect, and you come back here.</p>
+                <p className="muted">{t("legacy.walletconnectdialog.pick_the_wallet_app_on_this_phone_it")}</p>
               )}
               <div className="wallet-apps">
                 {WALLET_APPS.map((app) => (
@@ -81,38 +82,37 @@ export function WalletConnectDialog() {
                 ))}
               </div>
               <p className="muted small-print">
-                Another wallet?{' '}
+                {t("legacy.walletconnectdialog.another_wallet")}{' '}
                 <button className="link" type="button" onClick={copy}>
-                  {copied ? 'Link copied' : 'Copy the connection link'}
+                  {copied ? t("share.linkCopied") : t("wc.copyConnectionLink")}
                 </button>{' '}
-                and paste it in its WalletConnect screen, or{' '}
+                {t("legacy.walletconnectdialog.and_paste_it_in_its_walletconnect_sc")}{' '}
                 <button className="link" type="button" onClick={() => setShowQr((v) => !v)}>
-                  {showQr ? 'hide the QR code' : 'show a QR code'}
+                  {showQr ? t("wc.hideQr") : t("wc.showQr")}
                 </button>{' '}
-                to scan from another device.
+                {t("legacy.walletconnectdialog.to_scan_from_another_device")}
               </p>
               {showQr && <QrCode text={s.uri} />}
             </>
           ) : (
             <>
-              <h2>Scan with your phone’s wallet</h2>
+              <h2>{t("legacy.walletconnectdialog.scan_with_your_phone_s_wallet")}</h2>
               <QrCode text={s.uri} />
               <p className="muted">
-                Open your wallet app (MetaMask, Trust, Binance, Bitget…), find its scanner, and scan
-                this code. You then approve each action on your phone.
+                {t("legacy.walletconnectdialog.open_your_wallet_app_metamask_trust_")}
               </p>
               <p className="muted small-print">
-                A desktop wallet?{' '}
+                {t("legacy.walletconnectdialog.a_desktop_wallet")}{' '}
                 <button className="link" type="button" onClick={copy}>
-                  {copied ? 'Link copied' : 'Copy the connection link'}
+                  {copied ? t("share.linkCopied") : t("wc.copyConnectionLink")}
                 </button>{' '}
-                and paste it there.
+                {t("legacy.walletconnectdialog.and_paste_it_there")}
               </p>
             </>
           )}
           <div className="modal-actions">
             <button className="btn" onClick={cancelWalletConnect}>
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
         </div>
@@ -125,10 +125,10 @@ export function WalletConnectDialog() {
     const who = s.peer ?? 'your wallet'
     return (
       <div className="wc-approve" role="status">
-        <span>{touch ? `Approve in ${who}, then come back here.` : `Approve on your phone, in ${who}.`}</span>
+        <span>{touch ? t("legacy.walletconnectdialog.approve_in_p0_then_come_back_here", { p0: who }) : t("legacy.walletconnectdialog.approve_on_your_phone_in_p0", { p0: who })}</span>
         {link && (
           <a className="btn primary" href={link} rel="noopener">
-            Open {who}
+            {t("legacy.walletconnectdialog.open")} {who}
           </a>
         )}
       </div>
@@ -148,14 +148,14 @@ export function WalletConnectDebug() {
     void navigator.clipboard?.writeText(lines.join('\n')).then(() => setCopied(true))
   }
   return (
-    <section className="wc-debug" aria-label="WalletConnect log">
+    <section className="wc-debug" aria-label={t("wc.debugTitle")}>
       <div className="wc-debug-head">
-        <strong>WalletConnect log</strong>
+        <strong>{t("wc.debugTitle")}</strong>
         <button className="btn small" onClick={copy}>
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? t("common.copied") : t("common.copy")}
         </button>
       </div>
-      <pre>{lines.slice(-80).join('\n') || 'Nothing yet.'}</pre>
+      <pre>{lines.slice(-80).join('\n') || t("wc.debugEmpty")}</pre>
     </section>
   )
 }

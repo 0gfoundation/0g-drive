@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
+import { useI18n } from './i18n'
 import { loadPdfjs } from './pdfjs'
 
 // PDF preview on phones and tablets. There a PDF in a frame shows only its
@@ -23,6 +24,7 @@ const MAX_PIXELS = 4_000_000
 const NEAR = '100% 0px'
 
 export function PdfPages({ data, name }: { data: Uint8Array; name: string }) {
+  const { t, formatNumber } = useI18n()
   const scroller = useRef<HTMLDivElement>(null)
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [aspect, setAspect] = useState(1.294) // page 1's height / width, once known (A4 until then)
@@ -48,17 +50,14 @@ export function PdfPages({ data, name }: { data: Uint8Array; name: string }) {
       })
       .catch((err: Error) => {
         if (!alive) return
-        setError(
-          err?.name === 'PasswordException'
-            ? 'This PDF is password-protected — download it to open it.'
-            : 'Couldn’t show this PDF here — download it instead.'
-        )
+        setError(err?.name === 'PasswordException' ? t('preview.pdf.passwordProtected') : t('preview.pdf.failed'))
       })
     return () => {
+      // far from the view again: stop drawing and give the canvas memory back
       alive = false
       destroy?.()
     }
-  }, [data])
+  }, [data, t])
 
   // the width pages are drawn at
   useEffect(() => {
@@ -106,7 +105,7 @@ export function PdfPages({ data, name }: { data: Uint8Array; name: string }) {
     return (
       <div className="preview-loading">
         <span className="spinner" aria-hidden="true" />
-        <span>Opening {name}…</span>
+        <span>{t('preview.pdf.opening', { name })}</span>
       </div>
     )
   }
@@ -119,13 +118,14 @@ export function PdfPages({ data, name }: { data: Uint8Array; name: string }) {
         ))}
       </div>
       <div className="pdf-counter" aria-live="polite">
-        Page {current} of {doc.numPages}
+        {t('preview.pdf.pageOf', { current: formatNumber(current), total: formatNumber(doc.numPages) })}
       </div>
     </div>
   )
 }
 
 function PdfPage({ doc, n, width, aspect, near }: { doc: PDFDocumentProxy; n: number; width: number; aspect: number; near: boolean }) {
+  const { t, formatNumber } = useI18n()
   const box = useRef<HTMLDivElement>(null)
   const [ratio, setRatio] = useState(aspect) // this page's own, once drawn
   const [state, setState] = useState<'empty' | 'drawn' | 'failed'>('empty')
@@ -168,10 +168,11 @@ function PdfPage({ doc, n, width, aspect, near }: { doc: PDFDocumentProxy; n: nu
     }
   }, [doc, n, width, near])
 
+  const pageNum = formatNumber(n)
   return (
-    <div className="pdf-page" data-page={n} data-state={state} style={{ aspectRatio: `1 / ${ratio}` }} aria-label={`Page ${n}`}>
+    <div className="pdf-page" data-page={n} data-state={state} style={{ aspectRatio: `1 / ${ratio}` }} aria-label={t('preview.pdf.pageAria', { page: pageNum })}>
       <div ref={box} className="pdf-page-canvas" />
-      {state === 'failed' && <span className="pdf-page-note">Page {n} couldn’t be drawn.</span>}
+      {state === 'failed' && <span className="pdf-page-note">{t('preview.pdf.pageFailed', { page: pageNum })}</span>}
     </div>
   )
 }

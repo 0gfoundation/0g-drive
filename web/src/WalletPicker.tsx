@@ -9,6 +9,7 @@ import {
 } from './wallet'
 import { closeOnBackdrop } from './backdrop'
 
+import { t } from './i18n'
 /** The "choose a wallet" dialog chooseWallet() opens when several are installed. */
 export function WalletPicker() {
   const open = useSyncExternalStore(subscribePicker, pickerOpen)
@@ -27,8 +28,8 @@ export function WalletPicker() {
   const last = lastUsedWallet()
   return (
     <div className="modal-backdrop" {...closeOnBackdrop(() => resolvePicker(null))}>
-      <div className="modal wallet-picker" role="dialog" aria-label="Choose a wallet" onClick={(e) => e.stopPropagation()}>
-        <h2>Choose a wallet</h2>
+      <div className="modal wallet-picker" role="dialog" aria-label={t("wallet.picker.title")} onClick={(e) => e.stopPropagation()}>
+        <h2>{t("wallet.picker.title")}</h2>
         <ul className="wallet-list">
           {wallets.map((w) => (
             <li key={w.id}>
@@ -38,18 +39,17 @@ export function WalletPicker() {
                   {w.name}
                   {w.hint && <span className="wallet-hint">{w.hint}</span>}
                 </span>
-                {w.id === last && <span className="wallet-last">Last used</span>}
+                {w.id === last && <span className="wallet-last">{t("wallet.picker.lastUsed")}</span>}
               </button>
             </li>
           ))}
         </ul>
         <p className="muted small-print">
-          Your drive belongs to your account, not to the wallet app: the same account opens it in
-          any of these.
+          {t("legacy.walletpicker.your_drive_belongs_to_your_account_n")}
         </p>
         <div className="modal-actions">
           <button className="btn" onClick={() => resolvePicker(null)}>
-            Cancel
+            {t("common.cancel")}
           </button>
         </div>
       </div>

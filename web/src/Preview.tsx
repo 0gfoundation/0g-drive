@@ -8,6 +8,7 @@ import { loadPdfjs } from './pdfjs'
 import { closeOnBackdrop } from './backdrop'
 import { Icon } from './icons'
 
+import { t } from './i18n'
 // ─── Thumbnails ───────────────────────────────────────────────────────
 //
 // Thumbnails live inside the (encrypted) folder manifest, so they must stay
@@ -382,7 +383,7 @@ export function FileThumb({
   // a PDF's page is shown from its top (the title), and a grid tile says it's a PDF
   const pdf = isPdfFile(meta.mime, meta.name)
   const cls = pdf ? `${className} thumb-page` : className
-  const badge = pdf && hiRes ? <span className="tile-badge tile-badge-pdf" aria-hidden="true">PDF</span> : null
+  const badge = pdf && hiRes ? <span className="tile-badge tile-badge-pdf" aria-hidden="true">{t("format.mime.pdf")}</span> : null
   if (sharp) return <><img className={cls} src={sharp} alt="" />{badge}</>
   const src = isSafeThumb(meta.thumb) ? meta.thumb : lazy ?? undefined
   if (!isSafeThumb(src)) {
@@ -500,7 +501,7 @@ export function PreviewModal({
 
   let body: ReactNode
   if (tooBig) {
-    body = <p className="preview-note">Too large to preview ({fmtSize(meta.size)}) — download it instead.</p>
+    body = <p className="preview-note">{t("legacy.preview.too_large_to_preview")}{fmtSize(meta.size)}{t("legacy.preview.download_it_instead")}</p>
   } else if (error) {
     body = <p className="error-text"><Icon name="alert" />{error}</p>
   } else if (!data) {
@@ -517,7 +518,7 @@ export function PreviewModal({
   } else if (kind === 'markdown' && text !== null) {
     body = <MarkdownPreview source={text} name={meta.name} />
   } else if (kind === 'none' || !url) {
-    body = <p className="preview-note">No preview for this file type.</p>
+    body = <p className="preview-note">{t("preview.unsupportedShort")}</p>
   } else if (kind === 'image') {
     body = <img className="preview-media" src={url} alt={meta.name} />
   } else if (kind === 'video') {
@@ -538,9 +539,9 @@ export function PreviewModal({
           </div>
           <div className="preview-actions">
             <button className="btn small" disabled={!data} onClick={() => data && onDownload(data)}>
-              Download
+              {t("common.download")}
             </button>
-            <button className="btn small icon-only" onClick={onClose} aria-label="Close preview">
+            <button className="btn small icon-only" onClick={onClose} aria-label={t("preview.close")}>
               <Icon name="close" />
             </button>
           </div>
