@@ -6,7 +6,7 @@
 // at 390 px — every text is one of the 6 sizes and 3 weights, every corner
 // one of the radii, no emoji or symbol glyph stands in for an icon, Albert
 // Sans is the font, buttons are 32 or 36 px tall (28 on grid tiles), the main
-// action is black on light; text keeps 4.5:1 contrast (3:1 when large);
+// action is the brand purple on light; text keeps 4.5:1 contrast (3:1 when large);
 // the theme follows the system until the header switch picks one, which a
 // reload keeps; both themes pass the same checks; 390 px: no sideways
 // scroll.
@@ -254,7 +254,7 @@ try {
     const b = document.querySelector('.btn.primary')
     return b ? getComputedStyle(b).backgroundColor : null
   })
-  check('a main action is black on light (#000000)', primary === null || primary === 'rgb(0, 0, 0)', String(primary))
+  check('a main action is the brand purple (light: #8200d1)', primary === null || primary === 'rgb(130, 0, 209)', String(primary))
   await row('notes.txt').locator('input[type=checkbox]').uncheck()
 
   // nothing in the sidebar sticks out of it (its Security rows once pushed their buttons past the edge)

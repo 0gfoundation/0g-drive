@@ -611,8 +611,8 @@
   --on-accent: var(--white);
   --seg-line-on: var(--accent);
   --selected-line: var(--accent);
-  --primary: #000000;
-  --primary-hover: #333333;
+  --primary: #8200d1;
+  --primary-hover: #7000b5;
   --on-primary: #ffffff;
   --warn: #955c00;
   --danger: #bb283c;
