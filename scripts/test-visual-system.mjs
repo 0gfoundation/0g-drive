@@ -105,8 +105,11 @@ await context.addInitScript(() => {
 {
   const css = readFileSync(resolve(root, 'web/src/style.css'), 'utf8')
   const body = css.slice(css.indexOf('\n}\n') + 3) // after the :root tokens
-  // a component value (--btn-fs) is followed to the system's own value (--fs-md, 600, 0 16px)
-  const named = Object.fromEntries([...css.slice(0, css.indexOf('\n}\n')).matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]))
+  // a component value (--btn-fs) is followed to the system's own value (--fs-md, 600, 0 16px);
+  // the component values live in tokens.css (first definition: the themes only change colors)
+  const tokens = readFileSync(resolve(root, 'web/src/tokens.css'), 'utf8')
+  const named = {}
+  for (const m of (tokens + css.slice(0, css.indexOf('\n}\n'))).matchAll(/(--[\w-]+):\s*([^;]+);/g)) named[m[1]] ??= m[2].trim()
   const follow = (v) => {
     for (let m; (m = /^var\((--[\w-]+)\)$/.exec(v)) && !/^--(fs|r)-/.test(m[1]) && named[m[1]]; ) v = named[m[1]]
     return v
