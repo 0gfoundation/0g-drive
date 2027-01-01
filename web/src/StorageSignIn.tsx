@@ -3,6 +3,7 @@ import { AccountServiceError } from '@0gdrive/core'
 import { Icon } from './icons'
 import { sendCode, signIn, type StorageSignIn } from './v2drive'
 
+import { t } from './i18n'
 /** The account service's refusals, in words. */
 function explain(err: unknown): string {
   if (err instanceof AccountServiceError) {
@@ -70,13 +71,13 @@ export function StorageSignInForm({ onSignedIn, submitLabel = 'Continue' }: { on
             type="email"
             inputMode="email"
             autoComplete="email"
-            placeholder="you@example.com"
-            aria-label="Email address"
+            placeholder={t("auth.emailPlaceholder")}
+            aria-label={t("auth.emailLabel")}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
           <button className="btn primary" type="submit" disabled={busy !== null || !/^\S+@\S+\.\S+$/.test(email.trim())}>
-            {busy ?? 'Email me a code'}
+            {busy ?? t("auth.emailCode")}
           </button>
         </form>
       ) : (
@@ -91,8 +92,8 @@ export function StorageSignInForm({ onSignedIn, submitLabel = 'Continue' }: { on
             className="key-input"
             inputMode="numeric"
             autoComplete="one-time-code"
-            placeholder="code from the email"
-            aria-label="Code from the email"
+            placeholder={t("legacy.storagesignin.code_from_the_email")}
+            aria-label={t("legacy.storagesignin.code_from_the_email_2")}
             value={code}
             onChange={(e) => setCode(e.target.value)}
           />
@@ -100,11 +101,11 @@ export function StorageSignInForm({ onSignedIn, submitLabel = 'Continue' }: { on
             {busy ?? submitLabel}
           </button>
           <button className="btn" type="button" disabled={busy !== null} onClick={() => setSentTo(null)}>
-            Use another email
+            {t("legacy.storagesignin.use_another_email")}
           </button>
         </form>
       )}
-      {sentTo && !error && <p className="muted">We sent a code to {sentTo}.</p>}
+      {sentTo && !error && <p className="muted">{t("legacy.storagesignin.we_sent_a_code_to")} {sentTo}.</p>}
       {error && (
         <p className="error-text">
           <Icon name="alert" />

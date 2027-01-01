@@ -25,6 +25,7 @@ import { addPendingSearch, pendingSearch, prunePendingSearch, subscribePendingSe
 import { askConfirm } from './AskDialog'
 import { Icon } from './icons'
 
+import { t } from './i18n'
 export interface FileHit {
   meta: FileMeta
   folder: string
@@ -337,34 +338,32 @@ export function SearchBox({
       </svg>
       <input
         type="search"
-        placeholder="Search your drive — English or 中文"
+        placeholder={t("legacy.smartsearch.search_your_drive_english_or")}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => e.key === 'Escape' && onClear()}
-        aria-label="Search your drive"
+        aria-label={t("header.searchDrive")}
       />
       {model.loading ? (
         <span
           className="searchbox-status"
-          title={`One-time download of the on-device search models (~250 MB), cached by your browser afterwards.${
-            model.viaServer ? ' Downloading through the app server — the model CDN was slow or unreachable.' : ''
-          } Until it finishes, search matches file names.`}
+          title={t("legacy.smartsearch.one_time_download_of_the_on_device_s", { p0: model.viaServer ? ' Downloading through the app server — the model CDN was slow or unreachable.' : '' })}
         >
           <span className="spinner" aria-hidden="true" />
           <span className="sb-long">{describeModelStatus(model)}</span>
           <span className="sb-short">{describeModelStatus(model, true)}</span>
         </span>
       ) : searching ? (
-        <span className="searchbox-status" title="Searching…">
+        <span className="searchbox-status" title={t("search.searching")}>
           <span className="spinner" aria-hidden="true" />
         </span>
       ) : model.error && onRetry ? (
         <button
           className="searchbox-retry"
           onClick={onRetry}
-          title={`Search models failed to load (${modelErrorReason(model.error)}). Search matches file names until they do.`}
+          title={t("legacy.smartsearch.search_models_failed_to_load_p0_sear", { p0: modelErrorReason(model.error) })}
         >
-          AI offline · retry
+          {t("legacy.smartsearch.ai_offline_retry")}
         </button>
       ) : null}
     </div>
@@ -393,11 +392,11 @@ export function SearchResults({
   return (
     <section className="files">
       <h2>
-        Results for “{query}” <span className="count">{results.length}</span>
-        <button className="btn small" onClick={onClear}>clear</button>
+        {t("legacy.smartsearch.results_for")}{query}” <span className="count">{results.length}</span>
+        <button className="btn small" onClick={onClear}>{t("legacy.app.clear_2")}</button>
       </h2>
       {results.length === 0 ? (
-        <p className="empty">{searching ? 'Searching…' : 'No matching files.'}</p>
+        <p className="empty">{searching ? t("search.searching") : t("legacy.smartsearch.no_matching_files")}</p>
       ) : (
         <ul className="results">
           {results.map((h) => (
@@ -410,9 +409,9 @@ export function SearchResults({
                   {h.meta.name}
                 </button>
                 <div className="result-meta muted">
-                  in{' '}
+                  {t("legacy.categories.in")}{' '}
                   <button className="crumb result-folder" onClick={() => onGoToFolder(h.folder)}>
-                    {h.folder === '' ? 'My drive' : h.folder}
+                    {h.folder === '' ? t("common.myDrive") : h.folder}
                   </button>
                   {h.meta.search?.g?.length ? <> · {h.meta.search.g.join(', ')}</> : null}
                 </div>
@@ -445,11 +444,11 @@ export function SuggestionsPanel({
   return (
     <section className="suggest">
       <div className="suggest-head">
-        <strong><Icon name="sparkles" /> Organize suggestions</strong>
-        <button className="btn small" onClick={onDismiss} aria-label="Dismiss suggestions"><Icon name="close" /></button>
+        <strong><Icon name="sparkles" />  {t("search.organizeTitle")}</strong>
+        <button className="btn small" onClick={onDismiss} aria-label={t("search.dismissSuggestions")}><Icon name="close" /></button>
       </div>
       {suggestions.length === 0 ? (
-        <p className="muted">Everything here looks like it’s in the right place.</p>
+        <p className="muted">{t("legacy.smartsearch.everything_here_looks_like_it_s_in_t")}</p>
       ) : (
         <>
           <ul className="suggest-list">
@@ -476,9 +475,9 @@ export function SuggestionsPanel({
             ))}
           </ul>
           <div className="suggest-actions">
-            <span className="muted">{picked.length ? '' : 'nothing selected'}</span>
+            <span className="muted">{picked.length ? '' : t("search.nothingSelected")}</span>
             <button className="btn small primary" disabled={busy || picked.length === 0} onClick={() => onApply(picked)}>
-              Move {picked.length || ''} file{picked.length === 1 ? '' : 's'}
+              {t("legacy.smartsearch.move")} {picked.length || ''}  {t("legacy.smartsearch.file")}{picked.length === 1 ? '' : 's'}
             </button>
           </div>
         </>

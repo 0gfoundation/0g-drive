@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { t } from './i18n'
 
 /**
  * Last line of defence: an error while rendering would otherwise unmount
@@ -21,13 +22,11 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     if (!error) return this.props.children
     return (
       <div className="crash" role="alert">
-        <h1>Something went wrong</h1>
-        <p className="muted">
-          The page hit an error and stopped. Your files are safe — they're stored on 0G, not in this page.
-        </p>
+        <h1>{t('errorBoundary.title')}</h1>
+        <p className="muted">{t('errorBoundary.body')}</p>
         <pre className="crash-detail">{error.message}</pre>
         <button className="btn primary" onClick={() => location.reload()}>
-          Reload
+          {t('errorBoundary.reload')}
         </button>
       </div>
     )

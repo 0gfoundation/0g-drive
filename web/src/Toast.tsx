@@ -3,6 +3,7 @@
 // details are in Activity). A new one takes the place of the last.
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { t } from './i18n'
 export interface ToastMsg {
   text: string
   error?: boolean
@@ -65,10 +66,10 @@ export function Toast({ toast, onClose, onDetails }: { toast: (ToastMsg & { id: 
                 onDetails()
               }}
             >
-              Details
+              {t("common.details")}
             </button>
           )}
-          <button className="toast-close" onClick={onClose} aria-label="Dismiss">
+          <button className="toast-close" onClick={onClose} aria-label={t("common.dismiss")}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>

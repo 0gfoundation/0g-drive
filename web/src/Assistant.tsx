@@ -7,6 +7,7 @@
 //   drive → assistant  0ga:reply
 import { useEffect, useRef, useState } from 'react'
 
+import { t } from './i18n'
 export interface DriveStatus {
   screen: 'start' | 'drive'
   walletConnected: boolean
@@ -124,7 +125,7 @@ export function AssistantPanel({
     <div className={`assist-panel${open ? ' open' : ''}`} aria-hidden={!open}>
       <iframe
         ref={frame}
-        title="0GDrive assistant"
+        title={t("legacy.assistant.0gdrive_assistant")}
         src={`${ASSISTANT_URL}?parent=${encodeURIComponent(location.origin)}`}
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
         allow=""

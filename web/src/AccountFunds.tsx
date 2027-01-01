@@ -4,6 +4,7 @@ import { Icon } from './icons'
 import { StorageSignInForm } from './StorageSignIn'
 import { accountBalance, balanceWords, startTopUp, topUpPaid, type StorageSignIn } from './v2drive'
 
+import { t } from './i18n'
 /** what a top-up may be, in dollars (0G Pay's bounds) */
 const MIN_USD = 0.5
 const MAX_USD = 10_000
@@ -183,51 +184,50 @@ export function AccountFunds({
   return (
     <div className="account-funds">
       <div className="funds-id">
-        <span className="muted">Account id</span>
+        <span className="muted">{t("legacy.accountfunds.account_id")}</span>
         <code title={accountId}>{accountId}</code>
-        <button className="btn" type="button" onClick={copyId} aria-label="Copy your 0G Storage account id">
-          {copied ? 'Copied' : 'Copy'}
+        <button className="btn" type="button" onClick={copyId} aria-label={t("legacy.accountfunds.copy_your_0g_storage_account_id")}>
+          {copied ? t("common.copied") : t("common.copy")}
         </button>
       </div>
       {balance !== undefined && (
         <div className="funds-balance" role="status">
-          <span className="muted">Balance</span>
+          <span className="muted">{t("settings.account.balance")}</span>
           {balance ? (
             <span>
               <strong>{balance.amount}</strong>
               {balance.detail && <span className="muted"> · {balance.detail}</span>}
             </span>
           ) : (
-            <span className="muted">reading…</span>
+            <span className="muted">{t("legacy.accountfunds.reading")}</span>
           )}
         </div>
       )}
       {step.kind === 'waiting' ? (
         <div className="funds-wait" role="status">
-          <strong>Waiting for your payment…</strong> Pay on Stripe’s page in the new tab. When you’re done
-          there, come back here: the drive sees the payment by itself.
+          <strong>{t("legacy.accountfunds.waiting_for_your_payment")}</strong>  {t("legacy.accountfunds.pay_on_stripe_s_page_in_the_new_tab_")}
           <div className="banner-actions">
             <a className="btn" href={step.url} target="_blank" rel="noopener noreferrer">
-              Open the payment page
+              {t("legacy.accountfunds.open_the_payment_page")}
             </a>
             <button className="btn" type="button" onClick={() => setStep({ kind: 'idle' })}>
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
           {!signIn && (
             <>
-              <p className="muted">Your sign-in ended. Sign in again to see the payment.</p>
+              <p className="muted">{t("legacy.accountfunds.your_sign_in_ended_sign_in_again_to_")}</p>
               {signInForm}
             </>
           )}
         </div>
       ) : step.kind === 'paid' ? (
         <div className="funds-wait" role="status">
-          <strong>Paid.</strong> Adding the funds to your account…
+          <strong>{t("legacy.accountfunds.paid")}</strong>  {t("legacy.accountfunds.adding_the_funds_to_your_account")}
         </div>
       ) : !signIn ? (
         <div>
-          <p className="muted">To see your balance or add funds by card, sign in with your account’s email.</p>
+          <p className="muted">{t("legacy.accountfunds.to_see_your_balance_or_add_funds_by_")}</p>
           {signInForm}
         </div>
       ) : (
@@ -243,14 +243,14 @@ export function AccountFunds({
             <input
               className="key-input"
               inputMode="decimal"
-              aria-label="Amount in US dollars"
+              aria-label={t("funds.amountAria")}
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               autoComplete="off"
             />
           </label>
           <button className="btn primary" type="submit" disabled={step.kind === 'opening' || typeof parsed !== 'number'}>
-            {step.kind === 'opening' ? 'Opening…' : 'Add funds by card'}
+            {step.kind === 'opening' ? t("common.opening") : t("funds.addByCard")}
           </button>
         </form>
       )}
@@ -259,8 +259,7 @@ export function AccountFunds({
       )}
       {error && <p className="error-text"><Icon name="alert" />{error}</p>}
       <p className="muted small-print">
-        Paid through 0G Pay by Stripe; the funds pay for your files’ space. On the testnet, 0G can also fund
-        your account: send them its id.
+        {t("legacy.accountfunds.paid_through_0g_pay_by_stripe_the_fu")}
       </p>
     </div>
   )

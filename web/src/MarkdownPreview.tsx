@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { HTML_PREVIEW_CSP, inertHtml } from './HtmlPreview'
+import { t, useI18n } from './i18n'
 import { currentTheme, type Theme } from './theme'
 
 // Markdown preview: the text formatted, or its source.
@@ -61,7 +62,8 @@ export function markdownPage(bodyHtml: string, title: string): string {
     if (/^data:image\//i.test(img.getAttribute('src') ?? '')) return
     const alt = doc.createElement('span')
     alt.className = 'img-alt'
-    alt.textContent = `[image${img.getAttribute('alt') ? `: ${img.getAttribute('alt')}` : ''}]`
+    const altText = img.getAttribute('alt')
+    alt.textContent = altText ? t('preview.md.imagePlaceholderAlt', { alt: altText }) : t('preview.md.imagePlaceholder')
     img.replaceWith(alt)
   })
   doc.querySelectorAll('table').forEach((table) => {
@@ -78,6 +80,7 @@ export function markdownPage(bodyHtml: string, title: string): string {
 }
 
 export function MarkdownPreview({ source, name }: { source: string; name: string }) {
+  const { t } = useI18n()
   const [mode, setMode] = useState<'rendered' | 'source'>('rendered')
   const [page, setPage] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
@@ -99,12 +102,12 @@ export function MarkdownPreview({ source, name }: { source: string; name: string
   return (
     <div className="html-preview md-preview">
       {!failed && (
-        <div className="layout-toggle html-mode" role="group" aria-label="Show">
+        <div className="layout-toggle html-mode" role="group" aria-label={t('preview.html.show')}>
           <button className={mode === 'rendered' ? 'active' : ''} aria-pressed={mode === 'rendered'} onClick={() => setMode('rendered')}>
-            Rendered
+            {t('preview.md.rendered')}
           </button>
           <button className={mode === 'source' ? 'active' : ''} aria-pressed={mode === 'source'} onClick={() => setMode('source')}>
-            Source
+            {t('preview.html.source')}
           </button>
         </div>
       )}
@@ -124,7 +127,7 @@ export function MarkdownPreview({ source, name }: { source: string; name: string
           {...{ csp: HTML_PREVIEW_CSP }}
         />
       )}
-      {!showSource && page !== null && <p className="html-note muted">Links don’t open and images from the internet don’t load.</p>}
+      {!showSource && page !== null && <p className="html-note muted">{t('preview.md.note')}</p>}
     </div>
   )
 }

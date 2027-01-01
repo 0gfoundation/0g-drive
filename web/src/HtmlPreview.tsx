@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useI18n } from './i18n'
 
 // HTML preview: the page as it looks, safely, or its source.
 //
@@ -39,16 +40,17 @@ export function inertHtml(source: string): string {
 }
 
 export function HtmlPreview({ source, name }: { source: string; name: string }) {
+  const { t } = useI18n()
   const [mode, setMode] = useState<'page' | 'source'>('page')
   const page = useMemo(() => inertHtml(source), [source])
   return (
     <div className="html-preview">
-      <div className="layout-toggle html-mode" role="group" aria-label="Show">
+      <div className="layout-toggle html-mode" role="group" aria-label={t('preview.html.show')}>
         <button className={mode === 'page' ? 'active' : ''} aria-pressed={mode === 'page'} onClick={() => setMode('page')}>
-          Page
+          {t('preview.html.page')}
         </button>
         <button className={mode === 'source' ? 'active' : ''} aria-pressed={mode === 'source'} onClick={() => setMode('source')}>
-          Source
+          {t('preview.html.source')}
         </button>
       </div>
       {mode === 'page' ? (
@@ -64,7 +66,7 @@ export function HtmlPreview({ source, name }: { source: string; name: string }) 
       ) : (
         <pre className="preview-text">{source}</pre>
       )}
-      {mode === 'page' && <p className="html-note muted">Shown safely: scripts don’t run, links don’t open, nothing loads from the internet.</p>}
+      {mode === 'page' && <p className="html-note muted">{t('preview.html.safeNote')}</p>}
     </div>
   )
 }
