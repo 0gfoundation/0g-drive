@@ -181,6 +181,7 @@ The assistant answers questions about 0GDrive and 0G. It runs in a separate, iso
 - **"Models failed to load (…)"** next to Smart search — the reason is in brackets (also in Activity). *Not enough memory on this device* is common on phones and in wallet apps' browsers: smart search needs about 1 GB there; search keeps matching file names. *Couldn't download the models* — check the connection and retry from the search box.
 - **A change didn't happen** — the page closed before it was saved; do it again.
 - **A file disappeared after refresh** — another device may have changed the drive; the view updates by itself within about 30 seconds, or click ⟳ Sync.
+- **"0G Storage refused this upload (or delete): it no longer accepts how this version of 0G Drive signs it"** — 0G Storage changed; your key and files are fine. Reload the page; if it keeps happening, the app needs an update.
 - **"The drive key on this device belongs to a different drive"** — restore this wallet's drive with the banner below it.
 - **Phone: stuck at "Reconnecting…" / "Connecting…", or "WalletConnect didn't start"** — what WalletConnect saved in this browser can get stuck. Tap **Start a new connection** (it clears only that, not your drive), then connect your wallet app again. Adding `?debug=wc` to the address shows WalletConnect's log on the page, for a screenshot when reporting a problem.
 - **A link says it's from the old network, or the file isn't found** — it was made before V2, or before Storage v0.2.0 replaced the testnet; that file is gone.

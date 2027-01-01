@@ -314,7 +314,8 @@ try {
   await p2.locator('.nav-item', { hasText: 'My Drive' }).click()
 
   // ── read-only: delete everything
-  // listed here first: it may still hold what was just deleted forever (the listing lags a delete), so the page may name fewer
+  // listed here first: the listing lags both a delete (it may still hold what was just deleted forever) and a store
+  // (the root the delete forever just saved may not be in it yet), so the page may name fewer or more
   const listed1 = await runFiles(new RelayerClient(V2_TESTNET), deriveStorageKey(hexToBytes(masterKeyHex)))
   await p2.getByRole('button', { name: 'Delete everything…' }).click()
   const asked = await confirmDeleteEverything(p2)
@@ -322,7 +323,7 @@ try {
   const said = await p2.locator('.lost-emptied').textContent()
   const gone1 = await allGone(listed1.map((f) => f.dataHash.replace(/^0x/, "")), deriveStorageKey(hexToBytes(masterKeyHex)))
   check('read-only: “Delete everything…” names what goes, wants DELETE typed, deletes every file of the account, then closes the drive and says so',
-    asked.refused && asked.count > 0 && asked.count <= listed1.length && /Deleted all \d+ files/.test(said ?? '') && !(await p2.locator('.ro-badge').count()) && gone1,
+    asked.refused && asked.count > 0 && /Deleted all \d+ files/.test(said ?? '') && !(await p2.locator('.ro-badge').count()) && gone1,
     JSON.stringify({ ...asked, message: undefined, listed: listed1.length, said, gone: gone1 }))
   await ro.close()
 

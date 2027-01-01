@@ -23,10 +23,10 @@ check('test key address', key.address === '0x2c7536E3605D9C16a7a3D7b1898e529396a
 const client = new RelayerClient({ ...V2_TESTNET, storagePayouts: '0x8A3366F6E2F44DaDa740Ea725C24F11a180CCEcD' })
 const realNow = Date.now
 Date.now = () => 1762000000 * 1000
-const { headers } = await client.sign(key, 'Upload', { dataHash: '0x9f2c5e1a7b3d4c6e8f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60', fileSize: 10737418240 })
+const { headers } = await client.sign(key, 'Upload', { owner: '', label: '0x', dataHash: '0x9f2c5e1a7b3d4c6e8f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60', fileSize: 10737418240 })
 Date.now = realNow
 check('Upload statement signature, V as 0/1',
-  headers['X-0G-Signature'] === '0x273f074fbe5d3e1b866ed886261aec85bbe7fbb7f4a83a5de346f08c964c5632074a5ee03452828256d58e7ab85f6e33e91514f96185c1f47553d808ff9a319200'
+  headers['X-0G-Signature'] === '0x2642e0d6039369ee0fc81790368fff16ce68b1c5fa18ac1a8b8e72740cd1fb0e10e29d88d8ca2fd44ad8b9450bf5dd3355a9e25a080a5111dac59d3427f0206e00'
   && headers['X-0G-Signed-At'] === '1762000000', headers['X-0G-Signature'])
 console.log(failed ? `${failed} FAILED` : 'V2 VECTORS PASSED ✓')
 process.exitCode = failed ? 1 : 0

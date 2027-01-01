@@ -96,11 +96,14 @@ type Moved = [number, string][]
 
 const TYPES = {
   Upload: [
+    { name: 'owner', type: 'string' },
+    { name: 'label', type: 'bytes' },
     { name: 'dataHash', type: 'bytes32' },
     { name: 'fileSize', type: 'uint64' },
     { name: 'signedAt', type: 'uint64' },
   ],
   Delete: [
+    { name: 'label', type: 'bytes' },
     { name: 'dataHash', type: 'bytes32' },
     { name: 'signedAt', type: 'uint64' },
   ],
@@ -156,6 +159,22 @@ export class HotUnavailable extends Error {
   ) {
     super(message)
     this.name = 'HotUnavailable'
+  }
+}
+
+/**
+ * An upload or delete refused as signed by a key the account service
+ * doesn't know, though the same key reads its standing: the relayer
+ * verifies another statement than this code signs (0G Storage changed its
+ * statements, as v0.5.0 did), not a key left unregistered.
+ */
+export class StatementRefused extends Error {
+  constructor(what: 'upload' | 'delete') {
+    super(
+      `0G Storage refused this ${what}: it no longer accepts how this version of 0G Drive signs it, though your key is registered. ` +
+        'Reload the page for the latest 0G Drive; if it keeps happening, 0G Drive needs an update for a change in 0G Storage.'
+    )
+    this.name = 'StatementRefused'
   }
 }
 
@@ -395,7 +414,7 @@ export class RelayerClient {
     let auth = { signedAt: 0, headers: {} as Record<string, string> }
     const fresh = async () => {
       if (this.now() - auth.signedAt > RESIGN_AFTER_S) {
-        auth = await this.sign(signer, 'Upload', { dataHash: '0x' + dataHash, fileSize: blob.size })
+        auth = await this.sign(signer, 'Upload', { owner: '', label: '0x', dataHash: '0x' + dataHash, fileSize: blob.size })
         result.signatures++
       }
       return auth.headers
@@ -421,7 +440,7 @@ export class RelayerClient {
           })
         )
       )
-    let begun = await begin(opts.resume ?? false)
+    let begun = await begin(opts.resume ?? false).catch((e) => this.unknownKey(e, signer, 'upload'))
     result.fileId = begun.fileId
     await opts.after
     // a first begin's dedup is content stored before; with `completed`, this upload's own earlier parts
@@ -701,11 +720,19 @@ export class RelayerClient {
     return this.signedRead<Standing>(signer, 'Standing', '/v1/standing')
   }
 
+  /** A write refused as from an unknown key: StatementRefused when the key reads its standing, else the refusal as it came. */
+  private async unknownKey(e: unknown, signer: StatementSigner, what: 'upload' | 'delete'): Promise<never> {
+    if (e instanceof RelayerError && e.status === 401 && /key_unknown/.test(e.accountReason ?? e.reason ?? '')) {
+      if (await this.standing(signer).then(() => true, () => false)) throw new StatementRefused(what)
+    }
+    throw e
+  }
+
   /** Delete one of the signer's files: billing stops and its copies are erased. */
   async delete(signer: StatementSigner, dataHash: string) {
     const send = async () =>
       this.call<{ fileId: string; deletedAt: number; deletedNow: boolean; erasing: boolean }>('DELETE', `/v1/files/${dataHash}`, {
-        headers: (await this.sign(signer, 'Delete', { dataHash: '0x' + dataHash })).headers,
+        headers: (await this.sign(signer, 'Delete', { label: '0x', dataHash: '0x' + dataHash })).headers,
       })
     return this.retrying(async () => {
       try {
@@ -718,7 +745,7 @@ export class RelayerClient {
           if (e.reason === 'AUTHORIZATION_MISMATCH') await sleep(2000)
           return send()
         }
-        throw e
+        return this.unknownKey(e, signer, 'delete')
       }
     })
   }
