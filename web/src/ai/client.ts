@@ -7,6 +7,7 @@ import type { AiMessage, AiRequest, PageReply } from './ai.worker'
 import { TEXT_MODEL_ON_0G, type FileOn0g } from './modelOn0g'
 import type { QueryVectors } from './engine'
 import { loadPdfjs } from '../pdfjs'
+import { isSvgMime, normalizeMime } from '../previewSanitize'
 import { pdfTitle, type PdfItem } from './subject'
 
 export type { QueryVectors }
@@ -220,15 +221,17 @@ export const PHOTO_MAX_BYTES = 40 * 1024 * 1024
 const ext = (name: string) => name.split('.').pop()?.toLowerCase() ?? ''
 
 export function isTextLike(name: string, mime: string): boolean {
-  return mime.startsWith('text/') || mime.includes('json') || TEXT_EXTS.has(ext(name))
+  const m = normalizeMime(mime)
+  return m.startsWith('text/') || m.includes('json') || TEXT_EXTS.has(ext(name))
 }
 
 export function isPdf(name: string, mime: string): boolean {
-  return mime === 'application/pdf' || ext(name) === 'pdf'
+  return normalizeMime(mime) === 'application/pdf' || ext(name) === 'pdf'
 }
 
 export function isPhoto(mime: string): boolean {
-  return mime.startsWith('image/') && mime !== 'image/svg+xml'
+  const m = normalizeMime(mime)
+  return m.startsWith('image/') && !isSvgMime(m)
 }
 
 async function pdfText(blob: Blob): Promise<{ text?: string; title?: string }> {

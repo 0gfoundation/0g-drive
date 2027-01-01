@@ -44,6 +44,7 @@
     "test:assistant-key": "node scripts/test-assistant-key.mjs",
     "test:assistant-menu": "node scripts/test-assistant-menu.mjs",
     "test:v2-vectors": "npm run build -w core && node scripts/test-v2-vectors.mjs",
+    "test:security": "node --import ./scripts/unit/ts-loader.mjs --test scripts/unit/security.test.mjs",
     "test:v2-sdk": "npm run build -w core && node scripts/test-v2-sdk.mjs",
     "test:v2-relayer": "npm run build -w core && node scripts/test-v2-relayer.mjs",
     "test:v2-drive": "npm run build -w core && node scripts/test-v2-drive.mjs",

@@ -127,7 +127,7 @@ export function WalletConnectDialog() {
       <div className="wc-approve" role="status">
         <span>{touch ? `Approve in ${who}, then come back here.` : `Approve on your phone, in ${who}.`}</span>
         {link && (
-          <a className="btn primary" href={link} rel="noopener">
+          <a className="btn primary" href={link} target="_blank" rel="noopener noreferrer">
             Open {who}
           </a>
         )}

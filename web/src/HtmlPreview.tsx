@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { HTML_PREVIEW_CSP, inertHtml } from './previewSanitize'
 
 // HTML preview: the page as it looks, safely, or its source.
 //
@@ -10,33 +11,7 @@ import { useMemo, useState } from 'react'
 // opening a file can't tell a tracker you did. Images and fonts inside the
 // file (data:) and its own styles still show.
 
-/** What the page may load: only what's inside it. */
-export const HTML_PREVIEW_CSP =
-  "default-src 'none'; img-src data:; media-src data:; font-src data:; style-src 'unsafe-inline'; form-action 'none'"
-
-/**
- * The page, made inert: the content policy first in its head; links kept
- * as their address on hover but not followable (a click would load the
- * address inside the frame); refreshes and base URLs removed. Parsing with
- * DOMParser runs nothing and loads nothing.
- */
-export function inertHtml(source: string): string {
-  const doc = new DOMParser().parseFromString(source, 'text/html')
-  doc.querySelectorAll('meta[http-equiv], base, script, noscript').forEach((el) => {
-    if (el.tagName === 'META' && !/^refresh$/i.test(el.getAttribute('http-equiv') ?? '')) return
-    el.remove()
-  })
-  doc.querySelectorAll('a[href], area[href]').forEach((a) => {
-    const href = a.getAttribute('href') ?? ''
-    a.removeAttribute('href')
-    if (!a.getAttribute('title')) a.setAttribute('title', href)
-  })
-  const csp = doc.createElement('meta')
-  csp.setAttribute('http-equiv', 'Content-Security-Policy')
-  csp.setAttribute('content', HTML_PREVIEW_CSP)
-  doc.head.prepend(csp)
-  return '<!doctype html>\n' + doc.documentElement.outerHTML
-}
+export { HTML_PREVIEW_CSP, inertHtml }
 
 export function HtmlPreview({ source, name }: { source: string; name: string }) {
   const [mode, setMode] = useState<'page' | 'source'>('page')

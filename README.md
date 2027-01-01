@@ -95,7 +95,7 @@ Then open <http://localhost:5173> in a browser with a wallet extension installed
 | `node scripts/test-merkle.mjs` | our upload hashing against the SDK's: roots, submissions, segment proofs and encrypted bytes, 23 sizes plain and encrypted (offline, spends nothing) |
 | `npm run test:ai-quality` | smart search results: `test:search` (Node, the trimmed text model from 0G and CLIP: about 20 English and Chinese queries, move suggestions) then `test:browser-ai` (the app's worker in Chromium, needs the dev server); run it when a change touches `web/src/ai/` or `SmartSearch.tsx` (spends nothing) |
 | `npm run test:ai-memory` | the AI engine’s memory reservation stays at 1 GB, and models load in a tab that has no room for 4 GB |
-| `npm run test:pdf-preview` | PDF preview on phones: pages drawn and released as you scroll; desktop keeps the browser’s viewer |
+| `npm run test:pdf-preview` | PDF preview on phones and desktop: pages drawn and released as you scroll using pdf.js canvas rendering |
 | `npm run test:bg-index` | background indexing: files without search entries indexed on the device, saved with the next change or Save |
 | `npm run test:background-sync` | two devices on one drive: changes from one show on the other within ~30 s with no Sync click, open folder kept (followed through a rename), held while a dialog is open, no checks while the tab is hidden, 390 px |
 | `npm run test:html-preview` | HTML preview: the page shown sandboxed (no scripts, nothing loaded from the internet), or its source |
@@ -105,6 +105,7 @@ Then open <http://localhost:5173> in a browser with a wallet extension installed
 | `npm run test:assistant-key` | the assistant's API key survives a browser restart in WebKit (iPhone) and Chromium; a refused question doesn't forget it (Router mocked; no cost) |
 | `npm run test:assistant-menu` | the assistant's ⋯ menu closes on a click elsewhere in the assistant, on the drive page beside it, or on "Balance & usage ↗"; Escape and the menu's own items still work; Chromium desktop and WebKit phone (Router mocked; no cost) |
 | `npm run test:v2-vectors` | the V2 relayer client's data hash and signed statements against the V2 SDK's published test vectors (offline) |
+| `npm run test:security` | security unit invariants for API relays, SVG/HTML preview sanitizers, WalletConnect redirect allowlist, linear-time text cleaning, and assistant link allowlists (offline, spends nothing) |
 | `npm run test:v2-sdk` | the V2 relayer client against 0G's published Node.js SDK (`@0glabs/0g-storage-v2-ts-sdk`) on the testnet: same data hashes, files each stores read back by the other, same listing and standing, cross deletes (test account) |
 | `npm run test:v2-relayer [MiB]` | proof of concept: upload (dropped connections, skewed clock), dedup, find the root by listing, resumed download and delete through the V2 testnet relayer, from WebKit at phone size and Chromium |
 | `npm run test:v2-drive` | the drive on V2: DriveStore with the V2 backend against the testnet relayer — folders, uploads, rename, move, trash, a restart, two devices at once, a wrong drive key, superseded versions deleted (deletes its files at the end) |

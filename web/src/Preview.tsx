@@ -1,12 +1,23 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { FileMeta } from '@0gdrive/core'
 import { getSavedThumb, saveThumb, thumbKey } from './thumbStore'
-import { PdfPages, drawsPdfPages } from './PdfPages'
+import { PdfPages } from './PdfPages'
 import { HtmlPreview } from './HtmlPreview'
 import { MarkdownPreview } from './MarkdownPreview'
 import { loadPdfjs } from './pdfjs'
 import { closeOnBackdrop } from './backdrop'
 import { Icon } from './icons'
+import {
+  PREVIEW_MAX_BYTES,
+  SVG_PREVIEW_CSP,
+  inertSvgDocument,
+  isSvgMime,
+  normalizeMime,
+  previewKind,
+  type PreviewKind,
+} from './previewSanitize'
+
+export { PREVIEW_MAX_BYTES, previewKind, type PreviewKind }
 
 // ─── Thumbnails ───────────────────────────────────────────────────────
 //
@@ -79,7 +90,7 @@ async function svgSize(blob: Blob, img: HTMLImageElement): Promise<[number, numb
  * and only its rasterized pixels leave this function.
  */
 async function decodeImage(blob: Blob, mime: string): Promise<Decoded> {
-  if (mime !== SVG_MIME) {
+  if (!isSvgMime(mime)) {
     const bmp = await createImageBitmap(blob)
     return { source: bmp, width: bmp.width, height: bmp.height, close: () => bmp.close() }
   }
@@ -100,7 +111,7 @@ async function imageThumb(blob: Blob, mime: string): Promise<string | undefined>
   if (blob.size > THUMB_MAX_IMAGE_BYTES) return undefined
   const img = await decodeImage(blob, mime)
   // an SVG stating a small size (an icon) is still drawn at full thumbnail size
-  const f = mime === SVG_MIME ? THUMB_MAX_DIM / Math.max(img.width, img.height) : 1
+  const f = isSvgMime(mime) ? THUMB_MAX_DIM / Math.max(img.width, img.height) : 1
   try {
     return drawScaled(img.source, img.width * f, img.height * f)
   } finally {
@@ -154,7 +165,7 @@ async function videoThumb(blob: Blob): Promise<string | undefined> {
 const PDF_RENDER_TIMEOUT_MS = 15_000
 
 function isPdfFile(mime: string, name: string): boolean {
-  return mime === 'application/pdf' || name.split('.').pop()?.toLowerCase() === 'pdf'
+  return normalizeMime(mime) === 'application/pdf' || name.split('.').pop()?.toLowerCase() === 'pdf'
 }
 
 const MAX_PAGE_PIXELS = 1_000_000
@@ -196,7 +207,7 @@ async function pdfThumb(blob: Blob): Promise<string | undefined> {
 
 /** Images we can draw a thumbnail of (raster formats, and SVG via decodeImage). */
 function isThumbImage(mime: string): boolean {
-  return mime.startsWith('image/')
+  return normalizeMime(mime).startsWith('image/')
 }
 
 /** Files that get a drawn thumbnail when they have none: images and PDFs. */
@@ -208,7 +219,7 @@ function isDrawable(meta: FileMeta): boolean {
 export async function makeThumbnail(file: Blob, mime: string, name = ''): Promise<string | undefined> {
   try {
     if (isThumbImage(mime)) return await imageThumb(file, mime)
-    if (mime.startsWith('video/')) return await videoThumb(file)
+    if (normalizeMime(mime).startsWith('video/')) return await videoThumb(file)
     if (isPdfFile(mime, name)) return await pdfThumb(file)
   } catch {
     // unsupported codec/format — the file just keeps its type icon
@@ -246,9 +257,10 @@ async function hiresThumb(blob: Blob, mime: string, name: string): Promise<Blob 
     const page = await drawPdfPage(blob, HIRES_DIM, true)
     return new Promise<Blob | null>((r) => page.toBlob(r, 'image/jpeg', 0.85))
   }
+  const svg = isSvgMime(mime)
   const probe = await decodeImage(blob, mime)
   // vector art is drawn at the target size (it may state a tiny one)
-  const scale = mime === SVG_MIME
+  const scale = svg
     ? HIRES_DIM / Math.min(probe.width, probe.height)
     : Math.min(1, HIRES_DIM / Math.min(probe.width, probe.height))
   const canvas = document.createElement('canvas')
@@ -263,9 +275,17 @@ async function hiresThumb(blob: Blob, mime: string, name: string): Promise<Blob 
   ctx.drawImage(probe.source, 0, 0, canvas.width, canvas.height)
   probe.close()
   // PNG keeps an SVG's transparent background (JPEG would turn it black)
-  return mime === SVG_MIME
+  return svg
     ? new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'))
     : new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85))
+}
+
+export function clearThumbCaches(): void {
+  for (const url of hiresCache.values()) {
+    if (url) URL.revokeObjectURL(url)
+  }
+  hiresCache.clear()
+  legacyCache.clear()
 }
 
 function rememberHires(id: string, url: string | null) {
@@ -393,38 +413,6 @@ export function FileThumb({
 
 // ─── Preview ──────────────────────────────────────────────────────────
 
-const PREVIEW_MAX_BYTES = 100 * 1024 * 1024
-const TEXT_MAX_BYTES = 2 * 1024 * 1024
-const TEXT_EXTS = [
-  'txt', 'md', 'csv', 'json', 'log', 'yml', 'yaml', 'toml', 'xml', 'ini',
-  'ts', 'tsx', 'js', 'jsx', 'mjs', 'py', 'rs', 'go', 'c', 'h', 'cpp', 'java',
-  'sh', 'css', 'sql', 'sol',
-]
-const HTML_EXTS = ['html', 'htm', 'xhtml']
-const MARKDOWN_EXTS = ['md', 'markdown']
-
-type Kind = 'image' | 'video' | 'audio' | 'pdf' | 'html' | 'markdown' | 'text' | 'none'
-
-function previewKind(meta: FileMeta, data?: Uint8Array): Kind {
-  const ext = meta.name.split('.').pop()?.toLowerCase() ?? ''
-  const m = meta.mime
-  if (m.startsWith('image/')) return 'image'
-  if (m.startsWith('video/')) return 'video'
-  if (m.startsWith('audio/')) return 'audio'
-  if (m === 'application/pdf' || ext === 'pdf') {
-    // only hand bytes to the PDF viewer if they really are a PDF
-    if (!data) return 'pdf'
-    const head = new TextDecoder().decode(data.subarray(0, 5))
-    return head === '%PDF-' ? 'pdf' : 'none'
-  }
-  if ((m === 'text/html' || HTML_EXTS.includes(ext)) && meta.size <= TEXT_MAX_BYTES) return 'html'
-  if ((m === 'text/markdown' || MARKDOWN_EXTS.includes(ext)) && meta.size <= TEXT_MAX_BYTES) return 'markdown'
-  if ((m.startsWith('text/') || m.includes('json') || TEXT_EXTS.includes(ext)) && meta.size <= TEXT_MAX_BYTES) {
-    return 'text'
-  }
-  return 'none'
-}
-
 /** Can this file be previewed at all (before downloading it)? */
 export function canPreview(meta: FileMeta): boolean {
   return meta.size <= PREVIEW_MAX_BYTES && previewKind(meta) !== 'none'
@@ -476,19 +464,25 @@ export function PreviewModal({
 
   useEffect(() => {
     if (!data) return
-    if (kind === 'text' || kind === 'html' || kind === 'markdown') {
+    if (kind === 'text' || kind === 'html' || kind === 'markdown' || kind === 'svg') {
       setText(new TextDecoder('utf-8', { fatal: false }).decode(data))
+      setUrl(null)
       return
     }
-    if (kind === 'none') return
-    // HTML never gets an object URL (a blob: URL would run with the app's
-    // origin): it's shown from its text, sandboxed (HtmlPreview.tsx). Only
-    // media types and verified PDFs get one.
-    const type = kind === 'pdf' ? 'application/pdf' : meta.mime
+    if (kind === 'none' || kind === 'pdf') return
+    // HTML, SVG, and PDF never receive same-origin blob: URLs: HTML/SVG render in
+    // sandbox="" srcDoc iframes and PDFs render onto canvas pages via PdfPages.
+    const type = normalizeMime(meta.mime)
+    if (isSvgMime(type)) return
     const u = URL.createObjectURL(new Blob([data as unknown as BlobPart], { type }))
     setUrl(u)
     return () => URL.revokeObjectURL(u)
   }, [data, kind, meta.mime])
+
+  const svgDoc = useMemo(
+    () => (kind === 'svg' && text !== null ? inertSvgDocument(text) : null),
+    [kind, text]
+  )
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -516,6 +510,19 @@ export function PreviewModal({
     body = <HtmlPreview source={text} name={meta.name} />
   } else if (kind === 'markdown' && text !== null) {
     body = <MarkdownPreview source={text} name={meta.name} />
+  } else if (kind === 'svg' && svgDoc !== null) {
+    body = (
+      <iframe
+        className="preview-svg"
+        title={meta.name}
+        sandbox=""
+        srcDoc={svgDoc}
+        referrerPolicy="no-referrer"
+        {...{ csp: SVG_PREVIEW_CSP }}
+      />
+    )
+  } else if (kind === 'pdf') {
+    body = <PdfPages data={data} name={meta.name} />
   } else if (kind === 'none' || !url) {
     body = <p className="preview-note">No preview for this file type.</p>
   } else if (kind === 'image') {
@@ -525,7 +532,7 @@ export function PreviewModal({
   } else if (kind === 'audio') {
     body = <audio className="preview-audio" src={url} controls />
   } else {
-    body = drawsPdfPages() ? <PdfPages data={data} name={meta.name} /> : <iframe className="preview-pdf" src={url} title={meta.name} />
+    body = <p className="preview-note">No preview for this file type.</p>
   }
 
   return (

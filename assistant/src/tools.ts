@@ -98,17 +98,22 @@ export function describe(name: string, args: Record<string, unknown>): string {
 
 const MAX_RESULT = 7000
 
-export async function runTool(name: string, args: Record<string, unknown>): Promise<string> {
+export async function runTool(
+  name: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<string> {
+  if (signal?.aborted) throw new DOMException('Stopped', 'AbortError')
   try {
     switch (name) {
       case 'search_knowledge': {
-        const hits = await search(String(args.query ?? ''), (args.scope as Scope) ?? 'all')
+        const hits = await search(String(args.query ?? ''), (args.scope as Scope) ?? 'all', 5, signal)
         if (!hits.length) return 'No matches. Try other keywords or another scope.'
         return hits.map((h) => `### ${h.path} (lines ${h.lines}) — ${h.title}\n${h.text}`).join('\n\n').slice(0, MAX_RESULT)
       }
       case 'read_source': {
         const path = String(args.path ?? '')
-        const { text } = await readText(path)
+        const { text } = await readText(path, signal)
         const lines = text.split('\n')
         const start = Math.max(1, Number(args.start_line) || 1)
         const end = Math.min(lines.length, Number(args.end_line) || start + 99, start + 149)
@@ -120,16 +125,16 @@ export async function runTool(name: string, args: Record<string, unknown>): Prom
         return `${path} lines ${start}-${end} of ${lines.length}\n${body}`.slice(0, MAX_RESULT * 2) + more
       }
       case 'find_files': {
-        const { matches, total } = await findFiles(String(args.query ?? ''))
+        const { matches, total } = await findFiles(String(args.query ?? ''), 40, signal)
         if (!total) return 'No paths match. Try fewer or shorter words.'
         return matches.join('\n') + (total > matches.length ? `\n[… ${total - matches.length} more; add words to narrow]` : '')
       }
       case 'drive_status': {
-        const s = await getDriveStatus()
+        const s = await getDriveStatus(signal)
         return s ? JSON.stringify(s) : 'Not available: the assistant is not open inside the drive page.'
       }
       case 'show_in_drive': {
-        const r = await showInDrive(args.target as ShowTarget)
+        const r = await showInDrive(args.target as ShowTarget, signal)
         if (!r) return 'Not available: the assistant is not open inside the drive page.'
         return r.shown ? `Highlighted ${args.target} on the drive page.` : `Couldn't show it: ${r.reason ?? 'not on this screen'}.`
       }
@@ -137,6 +142,7 @@ export async function runTool(name: string, args: Record<string, unknown>): Prom
         return `Unknown tool ${name}`
     }
   } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e
     return `Error: ${(e as Error).message}`
   }
 }

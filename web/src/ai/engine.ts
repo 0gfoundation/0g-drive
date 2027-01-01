@@ -27,6 +27,7 @@ import {
 } from './searchcore'
 import { chunksOf, subjectText } from './subject'
 import { FULL_TEXT_MODEL, SMALL_TEXT_MODEL } from './modelOn0g'
+import { isModelIntegrityError } from './netfetch'
 
 // Chosen over multilingual-e5-small/-base after scripts/test-search.mjs:
 // same size as e5-small, but trained to align languages, so English↔Chinese
@@ -54,6 +55,7 @@ function textModel(): Promise<FeatureExtractionPipeline> {
   const load = (id: string) =>
     pipeline('feature-extraction', id, { dtype: 'q8', progress_callback: progress('text') }) as Promise<FeatureExtractionPipeline>
   textPipe ??= load(TEXT_MODEL).catch((err) => {
+    if (isModelIntegrityError(err)) throw err
     // out of memory won't get better with the bigger model: say so
     if (/out of memory/i.test(String((err as Error)?.message ?? err))) throw err
     console.warn('[models] trimmed text model unavailable — using the full one:', err)

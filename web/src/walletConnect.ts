@@ -19,7 +19,7 @@ import type { Eip1193, WalletOption } from './wallet'
 type UniversalProvider = import('@walletconnect/universal-provider').default
 
 export const WALLETCONNECT_ID = 'walletconnect'
-const PROJECT_ID = (import.meta.env.VITE_WALLETCONNECT_PROJECT_ID as string | undefined)?.trim() || ''
+const PROJECT_ID = (import.meta.env?.VITE_WALLETCONNECT_PROJECT_ID as string | undefined)?.trim() || ''
 
 export function walletConnectAvailable(): boolean {
   return PROJECT_ID !== ''
@@ -102,10 +102,47 @@ export function subscribeWc(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-/** Where "Open wallet" goes to approve a request: the wallet's own link back, else the app picked. */
+const SAFE_WALLET_SCHEMES = new Set([
+  'metamask:',
+  'trust:',
+  'rainbow:',
+  'cbwallet:',
+  'okx:',
+  'phantom:',
+  'rabby:',
+  'wc:',
+  'bitkeep:',
+  'bnc:',
+])
+
+/** Allow only https: universal links (without embedded credentials) or explicit safe wallet schemes. */
+export function validateWalletRedirectUrl(raw: string | undefined | null): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return null
+  }
+  const proto = parsed.protocol.toLowerCase()
+  if (proto === 'https:') {
+    if (!parsed.hostname || parsed.username || parsed.password) return null
+    return parsed.href
+  }
+  if (SAFE_WALLET_SCHEMES.has(proto)) {
+    return trimmed
+  }
+  return null
+}
+
+/** Where "Open wallet" goes to approve a request: the wallet's own validated link back, else the app picked. */
 export function walletAppLink(): string | null {
   const meta = client?.session?.peer.metadata
-  const own = meta?.redirect?.universal || meta?.redirect?.native
+  const own =
+    validateWalletRedirectUrl(meta?.redirect?.universal) ??
+    validateWalletRedirectUrl(meta?.redirect?.native)
   if (own) return own
   try {
     const id = localStorage.getItem(APP_KEY)
