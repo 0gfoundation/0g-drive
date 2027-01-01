@@ -13,7 +13,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { StorageClient, TESTNET, decodeGrant } from '@0glabs/0g-storage-v2-ts-sdk'
-import { RelayerClient, V2_TESTNET, hashBlob } from '../core/dist/index.js'
+import { RelayerClient, StatementRefused, V2_TESTNET, hashBlob } from '../core/dist/index.js'
 import { registerTestKey, runFiles } from './lib/account.mjs'
 
 const t0 = Date.now()
@@ -40,6 +40,20 @@ check('the same testnet: relayer, account service, chain and StoragePayouts',
     V2_TESTNET.chainId === TESTNET.chainId &&
     V2_TESTNET.storagePayouts.toLowerCase() === TESTNET.storagePayouts.toLowerCase(),
   JSON.stringify({ relayer: TESTNET.relayer, accountService: TESTNET.accountService, chainId: TESTNET.chainId, storagePayouts: TESTNET.storagePayouts }))
+
+/** A client signing uploads and deletes as the drive did before Storage v0.5.0 (no owner, no label). */
+class OldStatements extends RelayerClient {
+  async sign(signer, kind, value) {
+    if (kind !== 'Upload' && kind !== 'Delete') return super.sign(signer, kind, value)
+    const { owner, label, ...old } = value
+    const fields = kind === 'Upload' ? ['dataHash:bytes32', 'fileSize:uint64', 'signedAt:uint64'] : ['dataHash:bytes32', 'signedAt:uint64']
+    const types = { [kind]: fields.map((f) => ({ name: f.split(':')[0], type: f.split(':')[1] })) }
+    const signedAt = this.now()
+    const sig = await signer.signTypedData(this.domain(), types, { ...old, signedAt })
+    const v = parseInt(sig.slice(130), 16) % 27
+    return { signedAt, headers: { 'X-0G-Signature': sig.slice(0, 130) + v.toString(16).padStart(2, '0'), 'X-0G-Signed-At': String(signedAt) } }
+  }
+}
 
 const key = ethers.Wallet.createRandom()
 const { revoke } = await registerTestKey(key, '0gdrive-test-sdk')
@@ -83,6 +97,14 @@ try {
     const status = await sdk.fileStatus(up.dataHash).catch((e) => ({ status: `error: ${e.message}` }))
     check('…and the network has it available, its size as stored', status.status === 'AVAILABLE' && Number(status.size) === n, `${status.status} ${status.size ?? ''}`)
   }
+
+  // ── statements signed as before v0.5.0: refused, and said to be this code's, not the key's
+  const old = new OldStatements(V2_TESTNET)
+  const oldUpload = await old.upload(key, new Blob([random(64)])).then(() => 'stored', (e) => e)
+  check('an upload signed as before Storage v0.5.0 is refused as the app’s, not as an unregistered key',
+    oldUpload instanceof StatementRefused, oldUpload.message ?? oldUpload)
+  const oldDelete = await old.delete(key, bySdk[0].dataHash).then(() => 'deleted', (e) => e)
+  check('…and a delete so signed too, the file kept', oldDelete instanceof StatementRefused, oldDelete.message ?? oldDelete)
 
   // ── read grants (share links): each one's opens the file for the other
   const shared = bySdk[0]

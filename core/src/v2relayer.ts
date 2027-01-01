@@ -162,6 +162,22 @@ export class HotUnavailable extends Error {
   }
 }
 
+/**
+ * An upload or delete refused as signed by a key the account service
+ * doesn't know, though the same key reads its standing: the relayer
+ * verifies another statement than this code signs (0G Storage changed its
+ * statements, as v0.5.0 did), not a key left unregistered.
+ */
+export class StatementRefused extends Error {
+  constructor(what: 'upload' | 'delete') {
+    super(
+      `0G Storage refused this ${what}: it no longer accepts how this version of 0G Drive signs it, though your key is registered. ` +
+        'Reload the page for the latest 0G Drive; if it keeps happening, 0G Drive needs an update for a change in 0G Storage.'
+    )
+    this.name = 'StatementRefused'
+  }
+}
+
 /** hot nodes tried for one read before it fails */
 const HOT_PROVIDERS = 3
 /** a hot node's headers, and then each piece of its stream, come within this: else the stream is cut (and resumed) */
@@ -424,7 +440,7 @@ export class RelayerClient {
           })
         )
       )
-    let begun = await begin(opts.resume ?? false)
+    let begun = await begin(opts.resume ?? false).catch((e) => this.unknownKey(e, signer, 'upload'))
     result.fileId = begun.fileId
     await opts.after
     // a first begin's dedup is content stored before; with `completed`, this upload's own earlier parts
@@ -704,6 +720,14 @@ export class RelayerClient {
     return this.signedRead<Standing>(signer, 'Standing', '/v1/standing')
   }
 
+  /** A write refused as from an unknown key: StatementRefused when the key reads its standing, else the refusal as it came. */
+  private async unknownKey(e: unknown, signer: StatementSigner, what: 'upload' | 'delete'): Promise<never> {
+    if (e instanceof RelayerError && e.status === 401 && /key_unknown/.test(e.accountReason ?? e.reason ?? '')) {
+      if (await this.standing(signer).then(() => true, () => false)) throw new StatementRefused(what)
+    }
+    throw e
+  }
+
   /** Delete one of the signer's files: billing stops and its copies are erased. */
   async delete(signer: StatementSigner, dataHash: string) {
     const send = async () =>
@@ -721,7 +745,7 @@ export class RelayerClient {
           if (e.reason === 'AUTHORIZATION_MISMATCH') await sleep(2000)
           return send()
         }
-        throw e
+        return this.unknownKey(e, signer, 'delete')
       }
     })
   }
