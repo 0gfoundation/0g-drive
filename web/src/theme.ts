@@ -10,7 +10,7 @@ export type Theme = 'light' | 'dark'
 const KEY = '0gdrive:theme'
 const SYSTEM_LIGHT = '(prefers-color-scheme: light)'
 /** the browser's bar color for each, as the page background */
-const BAR: Record<Theme, string> = { dark: '#0a0a0c', light: '#f6f6f8' }
+const BAR: Record<Theme, string> = { dark: '#0b0b0e', light: '#f4f5f8' }
 
 function chosen(): Theme | null {
   try {
@@ -34,7 +34,7 @@ function apply(t: Theme) {
 }
 
 /** The theme shown, and a switch to the other one (remembered in this browser). */
-export function useTheme(): [Theme, () => void] {
+export function useTheme(): [Theme, () => void, (next: Theme) => void] {
   const [theme, setTheme] = useState<Theme>(() => chosen() ?? system())
   useEffect(() => apply(theme), [theme])
   // no choice made: follow the system as it changes
@@ -43,6 +43,14 @@ export function useTheme(): [Theme, () => void] {
     const follow = () => chosen() === null && setTheme(system())
     mq.addEventListener('change', follow)
     return () => mq.removeEventListener('change', follow)
+  }, [])
+  const choose = useCallback((next: Theme) => {
+    setTheme(next)
+    try {
+      localStorage.setItem(KEY, next)
+    } catch {
+      // storage blocked: this visit only
+    }
   }, [])
   const toggle = useCallback(() => {
     setTheme((t) => {
@@ -55,5 +63,5 @@ export function useTheme(): [Theme, () => void] {
       return next
     })
   }, [])
-  return [theme, toggle]
+  return [theme, toggle, choose]
 }

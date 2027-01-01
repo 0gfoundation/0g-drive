@@ -13,8 +13,8 @@ import { currentTheme, type Theme } from './theme'
 
 /** The page's colors, as the app's (theme.ts). */
 const MD_COLORS = {
-  dark: { scheme: 'dark', bg: '#0a0a0c', text: '#e7e8ec', head: '#ffffff', line: '#26262f', link: '#c084ff', code: '#18181e', pre: '#111115', quote: '#b5b6be', bar: '#4932c4', alt: '#8b8d98' },
-  light: { scheme: 'light', bg: '#f6f6f8', text: '#16161b', head: '#000000', line: '#e2e2e9', link: '#7a00c2', code: '#e9e9ef', pre: '#ffffff', quote: '#42434c', bar: '#8200d1', alt: '#686a75' },
+  dark: { scheme: 'dark', bg: '#0b0b0e', text: '#e7e8ec', head: '#ffffff', line: '#26262f', link: '#cb8aff', code: '#18181e', pre: '#111115', quote: '#b5b6be', bar: '#865cf6', alt: '#8b8d98' },
+  light: { scheme: 'light', bg: '#f4f5f8', text: '#000000', head: '#000000', line: '#dcdfe4', link: '#53389d', code: '#e8eaee', pre: '#ffffff', quote: '#3a3b45', bar: '#865cf6', alt: '#686a76' },
 }
 
 /** The page's look: the app's palette, readable line length, wide blocks scroll on their own. */

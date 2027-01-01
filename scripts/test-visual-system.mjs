@@ -4,9 +4,9 @@
 // system's sizes, weights and radii, and spacing on the 4 px grid; on the
 // page — drive (list and grid, a selection), trash, a dialog, a toast, and
 // at 390 px — every text is one of the 6 sizes and 3 weights, every corner
-// one of the radii, no emoji or symbol glyph stands in for an icon, Inter
-// is the font, buttons are 32 or 36 px tall (28 on grid tiles), the main
-// action is the brand purple; text keeps 4.5:1 contrast (3:1 when large);
+// one of the radii, no emoji or symbol glyph stands in for an icon, Albert
+// Sans is the font, buttons are 32 or 36 px tall (28 on grid tiles), the main
+// action is the brand purple on light; text keeps 4.5:1 contrast (3:1 when large);
 // the theme follows the system until the header switch picks one, which a
 // reload keeps; both themes pass the same checks; 390 px: no sideways
 // scroll.
@@ -105,7 +105,13 @@ await context.addInitScript(() => {
 {
   const css = readFileSync(resolve(root, 'web/src/style.css'), 'utf8')
   const body = css.slice(css.indexOf('\n}\n') + 3) // after the :root tokens
-  const values = (prop) => [...body.matchAll(new RegExp(`(?:^|[\\s;{])${prop}:\\s*([^;]+);`, 'g'))].map((m) => m[1].trim())
+  // a component value (--btn-fs) is followed to the system's own value (--fs-md, 600, 0 16px)
+  const named = Object.fromEntries([...css.slice(0, css.indexOf('\n}\n')).matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]))
+  const follow = (v) => {
+    for (let m; (m = /^var\((--[\w-]+)\)$/.exec(v)) && !/^--(fs|r)-/.test(m[1]) && named[m[1]]; ) v = named[m[1]]
+    return v
+  }
+  const values = (prop) => [...body.matchAll(new RegExp(`(?:^|[\\s;{])${prop}:\\s*([^;]+);`, 'g'))].map((m) => follow(m[1].trim()))
   const badSize = values('font-size').filter((v) => !/^var\(--fs-(xs|sm|md|lg|xl|2xl)\)$/.test(v) && !/^clamp\(var\(--fs-\w+\), [\d.]+vw, var\(--fs-\w+\)\)$/.test(v) && v !== 'inherit' && !/^\d+(\.\d+)?em$/.test(v))
   const badWeight = values('font-weight').filter((v) => !['400', '500', '600', 'inherit', 'normal'].includes(v))
   const badRadius = values('border-radius').filter((v) => !v.split(/\s+/).every((x) => /^var\(--r-(sm|md|lg|pill)\)$/.test(x) || ['0', '50%', 'inherit'].includes(x)))
@@ -115,12 +121,12 @@ await context.addInitScript(() => {
   const offGrid = [...new Set(spacing.filter((n) => n > 2 && n % 4 !== 0))]
   check('style.css: font sizes only from the 6-step scale', badSize.length === 0, JSON.stringify(badSize))
   check('style.css: weights only 400, 500, 600', badWeight.length === 0, JSON.stringify(badWeight))
-  check('style.css: corners only 6, 10, 16 px or pill', badRadius.length === 0, JSON.stringify(badRadius))
+  check('style.css: corners only 8, 16, 24 px or pill', badRadius.length === 0, JSON.stringify(badRadius))
   check('style.css: padding, margins and gaps on the 4 px grid', offGrid.length === 0, JSON.stringify(offGrid))
 }
 
 const SIZES = [12, 13, 14, 16, 20, 28]
-const RADII = [0, 6, 10, 16]
+const RADII = [0, 8, 16, 24]
 /** What's on screen now that isn't from the system: sizes, weights, corners, glyphs; and the buttons' heights. */
 const audit = () =>
   page.evaluate(({ SIZES, RADII }) => {
@@ -218,11 +224,11 @@ try {
 
   const font = await page.evaluate(async () => {
     await document.fonts.ready
-    // Inter comes as one file per script (Latin, Cyrillic, …): the Latin one is used here
-    const faces = [...document.fonts].filter((f) => f.family.replace(/"/g, '') === 'Inter Variable')
+    // Albert Sans comes as one file per script (Latin, Latin Extended): the Latin one is used here
+    const faces = [...document.fonts].filter((f) => f.family.replace(/"/g, '') === 'Albert Sans Variable')
     return { family: getComputedStyle(document.body).fontFamily, loaded: faces.some((f) => f.status === 'loaded') }
   })
-  check('Inter is the font, bundled and loaded', /^"?Inter Variable"?/.test(font.family) && font.loaded, JSON.stringify(font))
+  check('Albert Sans is the font, bundled and loaded', /^"?Albert Sans Variable"?/.test(font.family) && font.loaded, JSON.stringify(font))
 
   const NAMES = ['notes.txt', 'plan.md', 'photo.png']
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
@@ -291,11 +297,11 @@ try {
 
   // the theme: the system's (light here), then dark as the system changes, then the switch's, kept on reload
   const sys = await themeNow()
-  check('the theme follows the system: light', sys.theme === 'light' && sys.bg === 'rgb(246, 246, 248)', JSON.stringify(sys))
+  check('the theme follows the system: light', sys.theme === 'light' && sys.bg === 'rgb(244, 245, 248)', JSON.stringify(sys))
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark', null, { timeout: 5000 }).catch(() => undefined)
   const sysDark = await themeNow()
-  check('…and dark when the system turns dark', sysDark.theme === 'dark' && sysDark.bg === 'rgb(10, 10, 12)', JSON.stringify(sysDark))
+  check('…and dark when the system turns dark', sysDark.theme === 'dark' && sysDark.bg === 'rgb(11, 11, 14)', JSON.stringify(sysDark))
   await page.locator('.nav-item', { hasText: 'My drive' }).first().click().catch(() => undefined)
   await page.locator('table tbody tr').first().waitFor({ timeout: 60_000 })
   await page.waitForTimeout(600) // colors ease over 0.12 s
@@ -306,7 +312,7 @@ try {
   await page.reload()
   await page.locator('table tbody tr').first().waitFor({ timeout: 3 * 60_000 })
   const kept = await themeNow()
-  check('the header switch picks light over the dark system, and a reload keeps it', picked.theme === 'light' && kept.theme === 'light' && kept.bg === 'rgb(246, 246, 248)', JSON.stringify({ picked, kept }))
+  check('the header switch picks light over the dark system, and a reload keeps it', picked.theme === 'light' && kept.theme === 'light' && kept.bg === 'rgb(244, 245, 248)', JSON.stringify({ picked, kept }))
   check('switch is named for what it does', (await page.getByRole('button', { name: 'Switch to dark theme' }).count()) === 1)
 
   // 390 px
