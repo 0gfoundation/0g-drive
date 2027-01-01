@@ -1590,6 +1590,12 @@ tbody tr:hover {
   border: 0;
   background: #fff;
 }
+.preview-svg {
+  width: 100%;
+  height: 72vh;
+  border: 0;
+  background: transparent;
+}
 .html-preview {
   display: flex;
   flex-direction: column;
@@ -2572,6 +2578,7 @@ tbody tr:hover {
     max-height: 100%;
   }
   .preview-pdf,
+  .preview-svg,
   .pdf-viewer,
   .html-preview {
     height: 100%;

@@ -10,7 +10,8 @@
 
 const NAME = String.raw`\p{Lu}[\p{Ll}'’]+(?:[ -]\p{Lu}\.?(?:[\p{Ll}'’]+)?){1,2}`
 // footnote marks and affiliation numbers, attached or spaced out as PDF text gives them ("Yao ∗ *,1 , Zhao 2 ,")
-const MARKS = String.raw`(?:\s*[\d*∗†‡§¶¹²³⁴⁵⁶⁷⁸⁹⁰]+(?:\s*,\s*[\d*∗†‡§¶]+)*)*`
+const MARK_CHAR = String.raw`[\d*∗†‡§¶¹²³⁴⁵⁶⁷⁸⁹⁰]`
+const MARKS = String.raw`(?:\s*${MARK_CHAR}{1,8}(?:(?:\s*,\s*|\s+)${MARK_CHAR}{1,8}){0,8})?`
 /** two or more personal names in a row: "Ming Zeng¹, Xiang Li*, and Wei Chen" */
 const NAME_LIST = new RegExp(String.raw`${NAME}${MARKS}(?:\s*(?:,|;|\band\b|&)\s*${NAME}${MARKS})+`, 'gu')
 /** Chinese names in a row: "张明, 李翔、王伟" */
@@ -33,7 +34,7 @@ const LICENSE = /\b(?:copyright|\(c\)|©|licensed under|spdx-license-identifier)
 export function cleanText(raw: string): string {
   return raw
     .replace(LICENSE, ' ')
-    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, ' ')
+    .replace(/(?<![\w.+-])[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+/g, ' ')
     .replace(/\b(?:https?:\/\/|www\.)\S+/gi, ' ')
     .replace(NAME_LIST, ' ')
     .replace(HAN_NAME_LIST, ' ')

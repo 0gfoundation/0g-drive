@@ -53,12 +53,17 @@ img { max-width: 100%; height: auto; }
 /** Markdown → a page for the sandbox: no scripts, no handlers, remote images as their alt text. */
 export function markdownPage(bodyHtml: string, title: string): string {
   const doc = new DOMParser().parseFromString(`<main>${bodyHtml}</main>`, 'text/html')
-  doc.querySelectorAll('script, iframe, frame, object, embed, form, link, meta, base, style').forEach((el) => el.remove())
+  doc.querySelectorAll('script, iframe, frame, object, embed, form, link, meta, base, style, animate, animatemotion, animatetransform, set, foreignobject').forEach((el) => el.remove())
   doc.querySelectorAll('*').forEach((el) => {
-    for (const { name } of [...el.attributes]) if (/^on/i.test(name)) el.removeAttribute(name)
+    for (const { name } of [...el.attributes]) {
+      const lower = name.toLowerCase()
+      if (/^on/i.test(lower) || lower === 'xlink:href' || lower === 'formaction' || lower === 'action') {
+        el.removeAttribute(name)
+      }
+    }
   })
   doc.querySelectorAll('img').forEach((img) => {
-    if (/^data:image\//i.test(img.getAttribute('src') ?? '')) return
+    if (/^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,/i.test(img.getAttribute('src') ?? '')) return
     const alt = doc.createElement('span')
     alt.className = 'img-alt'
     alt.textContent = `[image${img.getAttribute('alt') ? `: ${img.getAttribute('alt')}` : ''}]`

@@ -2,55 +2,90 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { runTurn, type Step } from './agent'
 import { checkKey, getPrice, KEYS_URL, DEPOSIT_URL, MODEL, type Price, type Usage } from './router'
 import { Markdown } from './Markdown'
-import { loadKnowledge, publicUrl, readText } from './knowledge'
+import { isAllowedExternalUrl, loadKnowledge, publicUrl, readText } from './knowledge'
 import { closePanel, parentOrigin } from './bridge'
 
 const KEY_STORE = '0gassist:key'
-const KEY_COOKIE = '0gassist_key'
+const KEY_DB = '0gassist-key'
+const KEY_IDB_STORE = 'kv'
 
-// The key is also kept in a cookie. Safari's engine (every browser on iPhone)
-// gives a frame from another origin — the assistant, inside the drive — a
-// localStorage and IndexedDB held in memory only, gone when the browser is
-// closed; cookies of a same-site frame (both on 0g.ai) are kept. Readable
-// only on the assistant's own host: the drive never sees it, and it goes
-// nowhere but to the host that serves this code. Safari keeps cookies set
-// from script for 7 days, so it's renewed whenever the assistant opens.
-function readCookie(): string | null {
+function openKeyDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null)
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(KEY_DB, 1)
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(KEY_IDB_STORE)) {
+          req.result.createObjectStore(KEY_IDB_STORE)
+        }
+      }
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => resolve(null)
+      req.onblocked = () => resolve(null)
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+async function readIdbKey(): Promise<string | null> {
+  const db = await openKeyDb()
+  if (!db) return null
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(KEY_IDB_STORE, 'readonly')
+      const req = tx.objectStore(KEY_IDB_STORE).get(KEY_STORE)
+      req.onsuccess = () => {
+        db.close()
+        resolve(typeof req.result === 'string' && req.result ? req.result : null)
+      }
+      req.onerror = () => {
+        db.close()
+        resolve(null)
+      }
+    } catch {
+      db.close()
+      resolve(null)
+    }
+  })
+}
+
+async function writeIdbKey(key: string | null): Promise<void> {
+  const db = await openKeyDb()
+  if (!db) return
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(KEY_IDB_STORE, 'readwrite')
+      const store = tx.objectStore(KEY_IDB_STORE)
+      if (key) store.put(key, KEY_STORE)
+      else store.delete(KEY_STORE)
+      tx.oncomplete = tx.onerror = tx.onabort = () => {
+        db.close()
+        resolve()
+      }
+    } catch {
+      db.close()
+      resolve()
+    }
+  })
+}
+
+function loadKey(): string | null {
   try {
-    const m = document.cookie.match(new RegExp(`(?:^|; )${KEY_COOKIE}=([^;]*)`))
-    return m ? decodeURIComponent(m[1]) : null
+    return localStorage.getItem(KEY_STORE)
   } catch {
     return null
   }
 }
-function writeCookie(key: string | null) {
-  try {
-    const attrs = `; Path=/; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`
-    document.cookie = key ? `${KEY_COOKIE}=${encodeURIComponent(key)}; Max-Age=34560000${attrs}` : `${KEY_COOKIE}=; Max-Age=0${attrs}`
-  } catch {
-    // cookies blocked: localStorage only
-  }
-}
 
-function loadKey(): string | null {
-  let key: string | null = null
-  try {
-    key = localStorage.getItem(KEY_STORE)
-  } catch {
-    // private window or blocked storage: the cookie may still have it
-  }
-  key ??= readCookie()
-  if (key) saveKey(key) // renews the cookie, and refills localStorage if it was cleared
-  return key
-}
 function saveKey(key: string | null) {
-  writeCookie(key)
   try {
     if (key) localStorage.setItem(KEY_STORE, key)
     else localStorage.removeItem(KEY_STORE)
   } catch {
     // private window: the key lasts for this session only
   }
+  void writeIdbKey(key)
 }
 
 interface Turn {
@@ -220,6 +255,23 @@ function KeySetup({ onSaved, initialError }: { onSaved: (key: string) => void; i
 
 export default function App() {
   const [key, setKey] = useState<string | null>(loadKey)
+  const keyExplicitlyCleared = useRef(false)
+  useEffect(() => {
+    if (key) return
+    let alive = true
+    void readIdbKey().then((saved) => {
+      if (!alive || !saved || keyExplicitlyCleared.current) return
+      try {
+        localStorage.setItem(KEY_STORE, saved)
+      } catch {
+        // ignore blocked storage
+      }
+      setKey(saved)
+    })
+    return () => {
+      alive = false
+    }
+  }, [key])
   const [keyError, setKeyError] = useState<string | undefined>()
   const [turns, setTurns] = useState<Turn[]>([])
   const [input, setInput] = useState('')
@@ -307,6 +359,7 @@ export default function App() {
             (c: Error & { status?: number }) => c.status === 401 || c.status === 403
           )
           if (refused) {
+            keyExplicitlyCleared.current = true
             saveKey(null)
             setKey(null)
             setKeyError(err.message)
@@ -330,7 +383,7 @@ export default function App() {
         </button>
       )
     }
-    if (/^https:\/\//.test(href)) {
+    if (isAllowedExternalUrl(href)) {
       return (
         <a key={k} href={href} target="_blank" rel="noopener noreferrer">
           {children}
@@ -372,6 +425,7 @@ export default function App() {
                 <button
                   role="menuitem"
                   onClick={() => {
+                    keyExplicitlyCleared.current = true
                     saveKey(null)
                     setKey(null)
                     setMenu(false)
@@ -395,6 +449,7 @@ export default function App() {
         <KeySetup
           initialError={keyError}
           onSaved={(k) => {
+            keyExplicitlyCleared.current = false
             saveKey(k)
             setKey(k)
             setKeyError(undefined)

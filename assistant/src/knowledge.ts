@@ -139,8 +139,14 @@ export interface Hit {
   text: string
 }
 
-export async function search(query: string, scope: Scope = 'all', limit = 5): Promise<Hit[]> {
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new DOMException('Stopped', 'AbortError')
+}
+
+export async function search(query: string, scope: Scope = 'all', limit = 5, signal?: AbortSignal): Promise<Hit[]> {
+  throwIfAborted(signal)
   const { chunks, df, avgLen } = await getIndex()
+  throwIfAborted(signal)
   const terms = [...new Set(tokenize(query))]
   if (!terms.length) return []
   const N = chunks.length
@@ -180,8 +186,10 @@ export async function search(query: string, scope: Scope = 'all', limit = 5): Pr
 const fetched = new Map<string, Promise<string>>()
 
 /** a document's full text: from the bundle, or fetched from GitHub at the pinned commit */
-export async function readText(path: string): Promise<{ text: string; url: string | null }> {
+export async function readText(path: string, signal?: AbortSignal): Promise<{ text: string; url: string | null }> {
+  throwIfAborted(signal)
   const { docs, repos } = await loadKnowledge()
+  throwIfAborted(signal)
   const doc = docs.find((d) => d.p === path)
   if (doc) return { text: doc.x, url: doc.u }
   const m = /^github:([^/]+\/[^/]+)\/(.+)$/.exec(path)
@@ -196,12 +204,16 @@ export async function readText(path: string): Promise<{ text: string; url: strin
     p.catch(() => fetched.delete(raw))
     fetched.set(raw, p)
   }
-  return { text: await fetched.get(raw)!, url: `https://github.com/${repo.repo}/blob/${repo.commit}/${m[2]}` }
+  const text = await fetched.get(raw)!
+  throwIfAborted(signal)
+  return { text, url: `https://github.com/${repo.repo}/blob/${repo.commit}/${m[2]}` }
 }
 
 /** paths (bundle documents and repo file lists) containing every word of the query */
-export async function findFiles(query: string, limit = 40): Promise<{ matches: string[]; total: number }> {
+export async function findFiles(query: string, limit = 40, signal?: AbortSignal): Promise<{ matches: string[]; total: number }> {
+  throwIfAborted(signal)
   const { docs, repos } = await loadKnowledge()
+  throwIfAborted(signal)
   const words = query.toLowerCase().split(/[\s/]+/).filter(Boolean)
   const all = [
     ...docs.map((d) => d.p),
@@ -211,12 +223,49 @@ export async function findFiles(query: string, limit = 40): Promise<{ matches: s
   return { matches: matches.slice(0, limit), total: matches.length }
 }
 
-/** a link a person can open for a cited path */
-export function publicUrl(path: string): string | null {
-  if (path.startsWith('docs:')) return `https://docs.0g.ai/${path.slice(5).replace(/\.md$/, '')}`
-  const doc = loaded?.docs.find((d) => d.p === path)
+/** Allow only https: links on 0g.ai (or subdomains) and github.com/0gfoundation/. */
+export function isAllowedExternalUrl(href: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(href)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false
+  const host = parsed.hostname.toLowerCase()
+  if (host === '0g.ai' || host.endsWith('.0g.ai')) return true
+  if (host === 'github.com') {
+    const p = parsed.pathname
+    if (p.includes('..') || /%(?:2e|2f|5c)/i.test(p)) return false
+    return /^\/0gfoundation(?:\/|$)/i.test(p)
+  }
+  return false
+}
+
+export function resolvePublicUrl(
+  path: string,
+  docsMap: ReadonlyMap<string, Pick<Doc, 'u'>>,
+  reposMap: ReadonlyMap<string, Pick<Repo, 'repo' | 'commit' | 'files'>>
+): string | null {
+  if (path.startsWith('docs:')) {
+    const slug = path.slice(5)
+    if (!slug || slug.startsWith('/') || slug.includes('..') || /[\\?#]/.test(slug) || /%(?:2e|2f|5c)/i.test(slug)) {
+      return null
+    }
+    return `https://docs.0g.ai/${slug.replace(/\.md$/, '')}`
+  }
+  const doc = docsMap.get(path)
   if (doc) return doc.u
   const m = /^github:([^/]+\/[^/]+)\/(.+)$/.exec(path)
-  const repo = m && loaded?.repos.find((r) => r.repo === m[1])
-  return repo ? `https://github.com/${repo.repo}/blob/${repo.commit}/${m![2]}` : null
+  const repo = m ? reposMap.get(m[1]) : undefined
+  return m && repo?.files.includes(m[2])
+    ? `https://github.com/${repo.repo}/blob/${repo.commit}/${m[2]}`
+    : null
+}
+
+/** a link a person can open for a cited path */
+export function publicUrl(path: string): string | null {
+  const docsMap = new Map((loaded?.docs ?? []).map((d) => [d.p, d]))
+  const reposMap = new Map((loaded?.repos ?? []).map((r) => [r.repo, r]))
+  return resolvePublicUrl(path, docsMap, reposMap)
 }

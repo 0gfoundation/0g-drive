@@ -1,11 +1,9 @@
-// The assistant's API key survives the browser being closed, in WebKit
-// (Safari's engine, every browser on iPhone) at phone size and in Chromium.
-// WebKit keeps a cross-origin frame's localStorage in memory only, so it's
-// gone after a restart; the test clears it the same way and checks the key
-// comes back from the assistant's cookie. Also: the drive page can't see the
-// cookie and the Router never gets it; a refused question keeps the key
-// unless the key itself is refused; Forget removes both copies. The 0G
-// Router is mocked (no key, no cost). Unfunded: no wallet.
+// The assistant's API key stays strictly client-side (localStorage + IndexedDB),
+// never written to a cookie and never sent to the assistant origin or Router
+// via Cookie headers. Verifies persistence across browser restart, recovery
+// after localStorage eviction via IndexedDB, refused question keeping the key,
+// refused key clearing both stores, and Forget API key clearing both stores.
+// The 0G Router is mocked (no key, no cost). Unfunded: no wallet.
 //   node scripts/test-assistant-key.mjs [http://localhost:5173]
 import { webkit, chromium } from 'playwright'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -78,19 +76,18 @@ async function run(engine, label, viewport) {
     await frame.fill('input[type=password]', KEY)
     await frame.getByRole('button', { name: 'Save key' }).click()
     await frame.locator('textarea').waitFor({ timeout: 30_000 })
-    // cookies don't separate ports: on localhost the drive (:5173) and the
-    // assistant (:3000) share them; deployed, they're different hosts
-    if (!/^http:\/\/localhost/.test(base)) {
-      const pageCookie = await page.evaluate(() => document.cookie)
-      check(`${label}: the drive page can’t see the key cookie`, !pageCookie.includes('0gassist'), JSON.stringify(pageCookie))
-    }
+    const frameCookie = await frame.evaluate(() => document.cookie)
+    check(`${label}: API key is never written to a cookie`, !frameCookie.includes('0gassist_key') && !frameCookie.includes(KEY), JSON.stringify(frameCookie))
+    const pageCookie = await page.evaluate(() => document.cookie)
+    check(`${label}: the drive page never sees the API key in cookies`, !pageCookie.includes('0gassist') && !pageCookie.includes(KEY), JSON.stringify(pageCookie))
 
-    // what iOS does to the frame's storage when the browser closes
+    // Clear localStorage to verify client-only IndexedDB backup restores the key across restart
     await frame.evaluate(() => localStorage.clear())
     await context.close()
     ;({ context, page, frame } = await launch())
-    check(`${label}: after a restart with the frame’s localStorage gone, the key is still there`, await showsChat(frame))
-    check(`${label}: …and localStorage has it again`, (await frame.evaluate(() => localStorage.getItem('0gassist:key'))) === KEY)
+    await frame.locator('textarea').waitFor({ timeout: 10_000 }).catch(() => undefined)
+    check(`${label}: after restart with localStorage cleared, the key restores from client-only IndexedDB`, await showsChat(frame))
+    check(`${label}: …and localStorage is hydrated again`, (await frame.evaluate(() => localStorage.getItem('0gassist:key'))) === KEY)
 
     router.question = 403
     router.check = 200
@@ -105,7 +102,7 @@ async function run(engine, label, viewport) {
     const setupError = (await frame.locator('.setup .error').textContent({ timeout: 10_000 }).catch(() => '')) ?? ''
     check(`${label}: a key the Router refuses goes back to setup, with the message`, !(await showsChat(frame)) && /refused/.test(setupError), JSON.stringify(setupError))
     const gone = await frame.evaluate(() => ({ ls: localStorage.getItem('0gassist:key'), cookie: document.cookie }))
-    check(`${label}: …and both copies are removed`, gone.ls === null && !gone.cookie.includes('0gassist_key'), JSON.stringify(gone))
+    check(`${label}: …and storage has no key or cookie`, gone.ls === null && !gone.cookie.includes('0gassist_key'), JSON.stringify(gone))
 
     router.question = 200
     router.check = 200

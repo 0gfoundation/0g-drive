@@ -1,10 +1,9 @@
-// PDF preview on phones: pages drawn with pdf.js (a PDF in a frame shows
-// only its first page there), in headless Chromium:
+// PDF preview on phones and desktop: pages drawn with pdf.js canvas rendering:
 //   phone (390 px, touch, 3× screen): a 12-page PDF opens with page 1 drawn
 //     sharp and fitted to the width, "Page 1 of 12", far pages not drawn;
 //     scrolling to the end draws page 12 and releases page 1; no sideways
 //     scroll; Download still gives the whole file; a broken PDF says so
-//   desktop: the browser's own viewer (a frame), as before
+//   desktop: also drawn via pdf.js canvas pages (no unsandboxed PDF iframe)
 // Makes a V2 drive on a FRESH key (the drive in
 // the test account); the drive's files are deleted
 // at the end. Usage: node scripts/test-pdf-preview.mjs [http://localhost:5173]
@@ -187,7 +186,7 @@ try {
   const saved = await phone.context.storageState() // the drive key, so the desktop opens the same drive
   await phone.context.close()
 
-  // ---- desktop: the browser's viewer
+  // ---- desktop: canvas pages via pdf.js (no unsandboxed PDF iframe)
   const desk = await openPage({ viewport: { width: 1280, height: 900 }, storageState: saved }, wallet)
   await desk.page.goto(base)
   const file = desk.page.locator('.fname-btn', { hasText: 'report.pdf' }).first()
@@ -198,8 +197,12 @@ try {
     const buttons = await desk.page.evaluate(() => [...document.querySelectorAll('button')].map((b) => b.textContent.trim()).filter(Boolean).slice(0, 15))
     throw new Error(`no report.pdf row; buttons: ${buttons.join(' | ')}`)
   })
-  await desk.page.locator('.preview-body iframe.preview-pdf').waitFor({ timeout: 5 * 60_000 })
-  check('desktop: the browser’s own viewer, as before', (await desk.page.locator('.pdf-viewer').count()) === 0)
+  await desk.page.locator('.pdf-page[data-page="1"][data-state="drawn"]').waitFor({ timeout: 5 * 60_000 })
+  const deskState = await desk.page.evaluate(() => ({
+    frames: document.querySelectorAll('.preview-body iframe').length,
+    counter: document.querySelector('.pdf-counter')?.textContent,
+  }))
+  check('desktop: drawn as canvas pages with no PDF iframe', deskState.frames === 0 && deskState.counter === `Page 1 of ${PAGES}`, JSON.stringify(deskState))
   await desk.context.close()
 } catch (e) {
   failed++

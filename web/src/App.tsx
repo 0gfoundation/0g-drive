@@ -35,6 +35,7 @@ import {
 import {
   activeProvider,
   chooseWallet,
+  clearStoredDriveSecrets,
   connectWallet,
   disconnectWallet,
   hasExtension,
@@ -588,6 +589,12 @@ function TreeRow({
 
 // ─── Recipient view (opened via a share link; no wallet needed) ───────
 
+const ROOT_HASH_RE = /^0x[0-9a-fA-F]{64}$/
+
+export function hasValidShareRootHashes(roots: unknown): roots is string[] {
+  return Array.isArray(roots) && roots.length > 0 && roots.every((h) => typeof h === 'string' && ROOT_HASH_RE.test(h))
+}
+
 function ShareView({
   mode,
   payload,
@@ -645,6 +652,7 @@ function ShareView({
       // since 0G Storage v0.4.0 a file opens only with a grant in its link (D56)
       if (!p.g) throw new Error('This link was made before 0G Storage made files private (December 2026), so it no longer opens the file. Ask the sender for a new link.')
       if (p.x && p.x < Date.now()) throw new Error(`This link ended on ${new Date(p.x).toLocaleString()}. Ask the sender for a new link.`)
+      if (!hasValidShareRootHashes(p.r)) throw new Error('This share link is malformed. Ask the sender for a new link.')
       setBusy('Downloading…')
       const fileKey = mode === 'link' ? p.k : await unwrapFileKeyWithPrivateKey(privateKey, p.w)
       const res = await readShared(p.r, p.g, {
@@ -911,10 +919,31 @@ export default function App() {
     )
   }, [])
 
-  // share link on load
+  // share link on load (scrub #s= / #e= fragments from browser history immediately)
   useEffect(() => {
-    const parsed = parseShareLink(window.location.hash)
-    if (parsed) setShared({ mode: parsed.mode, payload: parsed.payload })
+    const applyHash = (hash: string) => {
+      const parsed = parseShareLink(hash)
+      if (/^#[se]=/.test(hash)) {
+        history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+      }
+      if (!parsed) return
+      const p = parsed.payload
+      if (
+        !hasValidShareRootHashes(p.r) ||
+        typeof p.n !== 'string' ||
+        !p.n.trim() ||
+        typeof p.z !== 'number' ||
+        !Number.isFinite(p.z) ||
+        p.z < 0
+      ) {
+        return
+      }
+      setShared({ mode: parsed.mode, payload: parsed.payload })
+    }
+    applyHash(window.location.hash)
+    const onHash = () => applyHash(window.location.hash)
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
   // expand tree ancestors when navigating into a deep folder
@@ -1086,6 +1115,9 @@ export default function App() {
 
   const adoptWallet = useCallback(
     (state: WalletState) => {
+      if (walletAddressRef.current && walletAddressRef.current.toLowerCase() !== state.address.toLowerCase()) {
+        void clearStoredDriveSecrets()
+      }
       walletAddressRef.current = state.address
       setWallet(state)
       setMasterKeyHex(getMasterKeyHex(state.address))
@@ -1307,7 +1339,9 @@ export default function App() {
     const offAccounts = onAccountsChanged((accounts) => {
       if (readOnlyRef.current || !walletAddressRef.current) return
       if (accounts[0]?.toLowerCase() === walletAddressRef.current.toLowerCase()) return
-      window.location.reload()
+      void clearStoredDriveSecrets().finally(() => {
+        window.location.reload()
+      })
     })
     return () => {
       offChain()

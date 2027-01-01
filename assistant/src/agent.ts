@@ -23,6 +23,25 @@ export interface TurnResult {
 }
 
 const MAX_ROUNDS = 8
+const MAX_TOOL_CALLS_PER_ROUND = 6
+const MAX_TURN_TOOL_BYTES = 64 * 1024
+const encoder = new TextEncoder()
+
+function capToolOutput(content: string, remainingBytes: number): { text: string; usedBytes: number } {
+  if (remainingBytes <= 0) {
+    return {
+      text: 'Tool output budget reached for this turn. Answer using the information already gathered.',
+      usedBytes: 0,
+    }
+  }
+  const encoded = encoder.encode(content)
+  if (encoded.byteLength <= remainingBytes) {
+    return { text: content, usedBytes: encoded.byteLength }
+  }
+  const decoder = new TextDecoder('utf-8', { fatal: false })
+  const truncated = decoder.decode(encoded.subarray(0, remainingBytes))
+  return { text: `${truncated}\n[… truncated: turn tool output budget reached]`, usedBytes: remainingBytes }
+}
 /** text sent along with tool calls counts as part of the answer from this
  *  length on; shorter is a preamble ("Let me check…") */
 const KEEP_WITH_TOOLS = 200
@@ -49,6 +68,7 @@ export async function runTurn(
 
   const usage: Usage = { prompt_tokens: 0, completion_tokens: 0 }
   const steps: Step[] = []
+  let toolBytesUsed = 0
   // GLM thinks in a separate channel, so text it sends with tool calls is
   // written for the user — often the whole answer, with a last call such as
   // show_in_drive and only a short follow-up after it. Keep it.
@@ -86,12 +106,13 @@ export async function runTurn(
       continue
     }
     if (!calls.length || last) return { answer: join(kept, content), usage, rounds: round }
-    if (calls.some((call) => call.function.name === 'show_in_drive')) pointed = true
+    const cappedCalls = calls.slice(0, MAX_TOOL_CALLS_PER_ROUND)
+    if (cappedCalls.some((call) => call.function.name === 'show_in_drive')) pointed = true
 
     if (content.length >= KEEP_WITH_TOOLS) kept = join(kept, content)
     ev.onText(kept)
-    messages.push(c.message)
-    const parsed = calls.map((call) => {
+    messages.push({ ...c.message, tool_calls: cappedCalls })
+    const parsed = cappedCalls.map((call) => {
       let args: Record<string, unknown> = {}
       try {
         args = JSON.parse(call.function.arguments || '{}')
@@ -103,15 +124,21 @@ export async function runTurn(
       return { call, args, step }
     })
     ev.onStep([...steps])
-    const results = await Promise.all(
+    const rawResults = await Promise.all(
       parsed.map(async ({ call, args, step }) => {
-        const content = await runTool(call.function.name, args)
+        const out = await runTool(call.function.name, args, signal)
         step.done = true
         ev.onStep([...steps])
-        return { role: 'tool' as const, tool_call_id: call.id, content }
+        return { id: call.id, out }
       })
     )
     if (signal?.aborted) throw new DOMException('Stopped', 'AbortError')
+    const results = rawResults.map(({ id, out }) => {
+      const remaining = Math.max(0, MAX_TURN_TOOL_BYTES - toolBytesUsed)
+      const { text: capped, usedBytes } = capToolOutput(out, remaining)
+      toolBytesUsed += usedBytes
+      return { role: 'tool' as const, tool_call_id: id, content: capped }
+    })
     messages.push(...results)
   }
 }

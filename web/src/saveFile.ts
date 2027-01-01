@@ -30,9 +30,10 @@ async function shareFile(file: File): Promise<Saved> {
 
 const canShareFile = (file: File) => typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] }) === true
 
-/** A file saved by a download link: the browser saves or asks. */
+/** A file saved by a download link: force octet-stream so blob: URLs never render untrusted MIME types. */
 function saveByLink(file: File) {
-  const url = URL.createObjectURL(file)
+  const blob = new Blob([file], { type: 'application/octet-stream' })
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
   a.download = file.name
