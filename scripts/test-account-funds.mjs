@@ -383,8 +383,9 @@ try {
   const form = await dialog.getByRole('button', { name: 'Add funds by card' }).waitFor({ timeout: 30_000 }).then(() => true, () => false)
   check('…signed in to the drive’s own account, the card form shows', form)
   await page.keyboard.press('Escape')
-  signedRead = null
-  for (let i = 0; i < 30 && !(readKeys.length === 2 && signedRead); i++) await page.waitForTimeout(500)
+  // not cleared first: the sign-in's registration and read can land before the dialog closes
+  // (the revoked key's reads are refused, so a read by the second key can only be this one)
+  for (let i = 0; i < 30 && !(readKeys.length === 2 && signedRead?.signer === readKeys[1].address); i++) await page.waitForTimeout(500)
   check('the key revoked: that sign-in registers the next one (the first is spent), and the balance reads with it',
     readKeys.length === 2 && readKeys[1].address !== k1.address && signedRead?.signer === readKeys[1].address && /\$6\.00/.test((await balRow.textContent().catch(() => null)) ?? ''),
     JSON.stringify({ keys: readKeys.length, second: signedRead?.signer === readKeys[1]?.address }))
